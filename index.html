@@ -54,6 +54,9 @@
     <button class="card wide" data-go="contact" id="home-contact" type="button">
       <span>👤 Kontaktas</span><small>pridėti žmogų prie projekto</small>
     </button>
+    <button class="card wide" data-go="sms" id="home-sms" type="button">
+      <span>🎤 SMS balsu</span><small>padiktuoti žinutę klientui pagal projektą</small>
+    </button>
     <button class="card wide" data-go="invoice" id="home-invoice" type="button">
       <span>🧾 Sąskaita buhalterei</span><small>prašymas išrašyti sąskaitą (laiškas)</small>
     </button>
@@ -140,6 +143,33 @@
     <label class="lbl" for="ct-notes">Pastabos</label>
     <textarea id="ct-notes" rows="3" placeholder="Nebūtina"></textarea>
     <div class="bar"><button type="button" class="btn primary" id="ct-save">Išsaugoti į eilę</button></div>
+  </section>
+
+  <!-- SMS BALSU -->
+  <section id="v-sms" class="view" data-title="SMS balsu" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="sms-project">Pasirinkite projektą…</button>
+    <div id="sms-body" hidden>
+      <label class="lbl">Gavėjas</label>
+      <ul id="sms-rcpt" class="list sms-rcpt"></ul>
+      <details class="sms-add"><summary>+ Pridėti / pakeisti numerį</summary>
+        <label class="lbl" for="sms-nname">Vardas</label>
+        <input id="sms-nname" type="text" autocomplete="off" placeholder="Pvz. Jonas">
+        <label class="lbl" for="sms-nphone">Telefonas</label>
+        <input id="sms-nphone" type="tel" autocomplete="off" placeholder="+370…">
+        <div class="bar"><button type="button" class="btn small" id="sms-nsave">Išsaugoti numerį projektui</button></div>
+        <p class="muted small">Numeris įsimenamas telefone ir išsiunčiamas į sistemą (kontaktų adresyną) – ten patvirtinama „Telefono dėžutėje“.</p>
+      </details>
+      <label class="lbl" for="sms-text">Žinutė</label>
+      <textarea id="sms-text" rows="6" placeholder="Paspauskite mikrofoną ir diktuokite…"></textarea>
+      <div class="bar sms-bar">
+        <button type="button" class="btn primary" id="sms-mic">🎤 Diktuoti</button>
+        <button type="button" class="btn ghost" id="sms-clear">Išvalyti</button>
+      </div>
+      <p class="muted small" id="sms-hint"></p>
+      <div class="bar"><button type="button" class="btn primary" id="sms-send">📨 Atidaryti SMS programą</button></div>
+      <div class="bar"><button type="button" class="btn ghost small" id="sms-copy">Kopijuoti tekstą</button></div>
+    </div>
   </section>
 
   <!-- SĄSKAITA BUHALTEREI -->

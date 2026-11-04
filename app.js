@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.15.2";
+const VERSION = "1.16.0";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -424,7 +424,7 @@ async function refreshBuildings(prj, silent) {
 }
 
 /* ------------------------------------------------------------------ UI pagrindas */
-const views = ["home", "note", "marker", "expense", "files", "contact", "invoice", "field", "fm", "queue", "settings"];
+const views = ["home", "note", "marker", "expense", "files", "contact", "sms", "invoice", "field", "fm", "queue", "settings"];
 const stack = [];
 function show(name, push = true) {
   views.forEach((v) => { $("v-" + v).hidden = v !== name; });
@@ -844,6 +844,115 @@ function bindContact() {
     const fields = { project_no: ct.project, name, role: $("ct-role").value.trim(), phone: $("ct-phone").value.trim(), email: $("ct-email").value.trim(), notes: $("ct-notes").value.trim() };
     await enqueue("contact", fields, [], `${ct.project}: ${name}${fields.role ? " (" + fields.role + ")" : ""}${fields.phone ? " " + fields.phone : ""}`);
     toast("Kontaktas įrašytas į eilę"); stack.length = 0; show("home");
+  };
+}
+
+/* ------------------------------------------------------------------ SMS BALSU (diktavimas -> SMS programa, gavėjai pagal projektą) */
+const sms = { project: "", rec: null, recOn: false, base: "", sel: new Set(), list: [] };
+const SMS_KEY = "prj_sms_nums";
+function smsLocal() { try { return JSON.parse(localStorage.getItem(SMS_KEY) || "{}") || {}; } catch (_) { return {}; } }
+function smsLocalSave(o) { try { localStorage.setItem(SMS_KEY, JSON.stringify(o)); } catch (_) { /* */ } }
+function smsNorm(v) {
+  let t = String(v || "").replace(/[^\d+]/g, "");
+  if (t.startsWith("00")) t = "+" + t.slice(2);
+  if (!t.startsWith("+")) { if (/^8\d{8}$/.test(t)) t = "+370" + t.slice(1); else if (/^6\d{7}$/.test(t)) t = "+370" + t; else if (/^370\d{8}$/.test(t)) t = "+" + t; }
+  return t;
+}
+const smsKey = (t) => String(t).replace(/\D/g, "").slice(-8);
+async function smsRecipients(prj) {
+  const data = await cacheGet("projects");
+  const p = ((data && data.projects) || []).find((x) => x.project_no === String(prj).toUpperCase());
+  const out = [], seen = new Set();
+  const add = (name, role, phone, local) => {
+    String(phone || "").split(/[;,\/]/).map(smsNorm).filter((x) => x.replace(/\D/g, "").length >= 7).forEach((ph) => {
+      const k = smsKey(ph); if (seen.has(k)) return; seen.add(k);
+      out.push({ name: name || "—", role: role || "", phone: ph, local: !!local });
+    });
+  };
+  if (p) {
+    add(p.client, "užsakovas", p.client_phone, false);
+    (p.contacts || []).forEach((c) => add(c.name, c.role, c.phone, false));
+  }
+  ((smsLocal()[String(prj).toUpperCase()]) || []).forEach((c) => add(c.name, c.role || "įrašytas telefone", c.phone, true));
+  return out;
+}
+async function smsRender() {
+  const box = $("sms-body"); box.hidden = !sms.project;
+  if (!sms.project) return;
+  sms.list = await smsRecipients(sms.project);
+  if (![...sms.sel].every((k) => sms.list.some((r) => smsKey(r.phone) === k))) sms.sel.clear();
+  if (!sms.sel.size && sms.list.length) sms.sel.add(smsKey(sms.list[0].phone));
+  const ul = $("sms-rcpt"); ul.innerHTML = "";
+  if (!sms.list.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = "Šiam projektui telefono numerių nėra – pridėkite žemiau."; ul.appendChild(li); }
+  sms.list.forEach((r) => {
+    const k = smsKey(r.phone), li = document.createElement("li");
+    li.innerHTML = `<input type="checkbox" ${sms.sel.has(k) ? "checked" : ""}><div><div class="t">${esc(r.name)}</div><div class="s">${esc(r.phone)}${r.role ? " · " + esc(r.role) : ""}</div></div>`;
+    li.querySelector("input").onchange = (e) => { if (e.target.checked) sms.sel.add(k); else sms.sel.delete(k); };
+    if (r.local) { const d = document.createElement("button"); d.type = "button"; d.className = "del"; d.textContent = "🗑"; d.title = "Pašalinti iš telefono"; d.onclick = () => { const o = smsLocal(), pk = sms.project.toUpperCase(); o[pk] = (o[pk] || []).filter((c) => smsKey(c.phone) !== k); smsLocalSave(o); smsRender(); }; li.appendChild(d); }
+    ul.appendChild(li);
+  });
+}
+function smsStop() {
+  sms.recOn = false;
+  if (sms.rec) { try { sms.rec.onend = null; sms.rec.stop(); } catch (_) { /* */ } sms.rec = null; }
+  const b = $("sms-mic"); if (b) { b.classList.remove("rec"); b.textContent = "🎤 Diktuoti"; }
+}
+function smsMic() {
+  if (sms.recOn) { smsStop(); return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const ta = $("sms-text");
+  if (!SR) { toast("Šioje naršyklėje diktavimo nėra – naudokite klaviatūros mikrofoną 🎤", true); ta.focus(); return; }
+  const r = new SR();
+  r.lang = "lt-LT"; r.continuous = true; r.interimResults = true;
+  sms.base = ta.value.replace(/\s+$/, "");
+  r.onresult = (ev) => {
+    let fin = "", tmp = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) fin += t; else tmp += t; }
+    if (fin) sms.base = (sms.base ? sms.base + " " : "") + fin.trim();
+    let txt = (sms.base + (tmp ? (sms.base ? " " : "") + tmp.trim() : "")).trim();
+    if (txt) txt = txt.charAt(0).toUpperCase() + txt.slice(1);
+    ta.value = txt;
+  };
+  r.onerror = (ev) => {
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { toast("Mikrofonas neleistas – leiskite naršyklės nustatymuose", true); smsStop(); }
+    else if (ev.error !== "no-speech" && ev.error !== "aborted") { log("Diktavimas: " + ev.error); toast("Diktavimo klaida: " + ev.error, true); smsStop(); }
+  };
+  r.onend = () => { if (sms.recOn) { try { r.start(); } catch (_) { smsStop(); } } };   // Android nutraukia po pauzės – tęsiame
+  try { r.start(); sms.rec = r; sms.recOn = true; const b = $("sms-mic"); b.classList.add("rec"); b.textContent = "⏹ Sustabdyti"; }
+  catch (e) { toast("Nepavyko įjungti mikrofono: " + e.message, true); }
+}
+function initSms() {
+  smsStop(); sms.project = ""; sms.sel = new Set(); sms.list = [];
+  setPick($("sms-project"), "", "Pasirinkite projektą…");
+  $("sms-text").value = ""; $("sms-nname").value = ""; $("sms-nphone").value = "";
+  $("sms-body").hidden = true;
+  $("sms-hint").textContent = (window.SpeechRecognition || window.webkitSpeechRecognition) ? "Kalbėkite lietuviškai; skyrybos ženklus pridėkite ranka. Tekstą galima taisyti pirštu." : "Šioje naršyklėje tiesioginio diktavimo nėra – paspauskite klaviatūros mikrofoną 🎤.";
+}
+function bindSms() {
+  $("sms-project").onclick = () => openPicker((p) => { if (!p) return; sms.project = p; rememberProject(p); sms.sel = new Set(); setPick($("sms-project"), p, "Pasirinkite projektą…"); smsRender(); });
+  $("sms-mic").onclick = smsMic;
+  $("sms-clear").onclick = () => { smsStop(); $("sms-text").value = ""; };
+  $("sms-copy").onclick = async () => { try { await navigator.clipboard.writeText($("sms-text").value); toast("Nukopijuota"); } catch (_) { toast("Nepavyko nukopijuoti", true); } };
+  $("sms-nsave").onclick = async () => {
+    const name = $("sms-nname").value.trim(), phone = smsNorm($("sms-nphone").value);
+    if (!sms.project) return toast("Pasirinkite projektą", true);
+    if (phone.replace(/\D/g, "").length < 7) return toast("Įrašykite telefono numerį", true);
+    const o = smsLocal(), pk = sms.project.toUpperCase();
+    o[pk] = (o[pk] || []).filter((c) => smsKey(c.phone) !== smsKey(phone)).concat([{ name: name || "Kontaktas", phone }]);
+    smsLocalSave(o);
+    try { await enqueue("contact", { project_no: sms.project, name: name || phone, role: "", phone, email: "", notes: "Pridėta iš telefono (SMS balsu)" }, [], `${sms.project}: ${name || phone} ${phone}`); } catch (e) { log("SMS numeris į eilę: " + e.message); }
+    $("sms-nname").value = ""; $("sms-nphone").value = ""; sms.sel.add(smsKey(phone));
+    toast("Numeris išsaugotas"); smsRender();
+  };
+  $("sms-send").onclick = () => {
+    smsStop();
+    const txt = $("sms-text").value.trim();
+    const nums = sms.list.filter((r) => sms.sel.has(smsKey(r.phone))).map((r) => r.phone);
+    if (!sms.project) return toast("Pasirinkite projektą", true);
+    if (!nums.length) return toast("Pasirinkite gavėją arba pridėkite numerį", true);
+    if (!txt) return toast("Žinutė tuščia – padiktuokite tekstą", true);
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    window.location.href = `sms:${nums.join(",")}${ios ? "&" : "?"}body=${encodeURIComponent(txt)}`;
   };
 }
 
@@ -3277,7 +3386,7 @@ async function boot() {
   document.querySelectorAll("[data-go]").forEach((b) => {
     b.onclick = () => {
       const g = b.dataset.go;
-      if (g === "note") initNote(); if (g === "marker") initMarker(); if (g === "expense") initExpense(); if (g === "files") initFiles(); if (g === "contact") initContact(); if (g === "invoice") initInvoice(); if (g === "field") initField(); if (g === "fm") initFm();
+      if (g === "note") initNote(); if (g === "marker") initMarker(); if (g === "expense") initExpense(); if (g === "files") initFiles(); if (g === "contact") initContact(); if (g === "sms") initSms(); if (g === "invoice") initInvoice(); if (g === "field") initField(); if (g === "fm") initFm();
       show(g);
     };
   });
@@ -3289,7 +3398,7 @@ async function boot() {
   $("in-cam").onchange = onPhotoInput; $("in-gal").onchange = onPhotoInput;
   $("queue-send").onclick = async () => { await flush(); renderQueue(); };
   $("queue-clean").onclick = async () => { for (const it of await DB.all("queue")) if (it.state === "sent") await DB.del("queue", it.id); renderQueue(); updateBadge(); };
-  bindNote(); bindMarker(); bindExpense(); bindFiles(); bindContact(); bindInvoice(); bindField(); bindFm(); bindAR(); bindSettings();
+  bindNote(); bindMarker(); bindExpense(); bindFiles(); bindContact(); bindSms(); bindInvoice(); bindField(); bindFm(); bindAR(); bindSettings();
   window.addEventListener("online", () => { updateBadge(); flush(); });
   window.addEventListener("offline", updateBadge);
   window.addEventListener("popstate", () => {});

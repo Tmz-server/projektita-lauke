@@ -193,3 +193,14 @@ input:focus,select:focus,textarea:focus,.pick:focus{outline:2px solid var(--prim
 .mk-sel b{font-size:22px}
 .fm-drafts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
 .fm-drafts .small{width:100%}
+
+/* SMS balsu */
+.sms-rcpt{list-style:none;margin:0;padding:0}
+.sms-rcpt li{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--card)}
+.sms-rcpt li input{width:22px;height:22px;flex:none}
+.sms-rcpt li .t{font-weight:650}.sms-rcpt li .s{font-size:13px;color:var(--muted)}
+.sms-rcpt li .del{margin-left:auto;border:0;background:transparent;font-size:18px;padding:6px}
+.sms-add{margin:8px 0}.sms-add summary{cursor:pointer;color:var(--primary);font-weight:600;padding:6px 0}
+.sms-bar{display:flex;gap:10px}.sms-bar .btn{flex:1}
+#sms-mic.rec{background:#c62828;border-color:#c62828;color:#fff;animation:smspulse 1.2s infinite}
+@keyframes smspulse{50%{opacity:.7}}
