@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.16.0";
+const VERSION = "1.16.1";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -902,24 +902,36 @@ function smsMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const ta = $("sms-text");
   if (!SR) { toast("Šioje naršyklėje diktavimo nėra – naudokite klaviatūros mikrofoną 🎤", true); ta.focus(); return; }
-  const r = new SR();
-  r.lang = "lt-LT"; r.continuous = true; r.interimResults = true;
-  sms.base = ta.value.replace(/\s+$/, "");
-  r.onresult = (ev) => {
-    let fin = "", tmp = "";
-    for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) fin += t; else tmp += t; }
-    if (fin) sms.base = (sms.base ? sms.base + " " : "") + fin.trim();
-    let txt = (sms.base + (tmp ? (sms.base ? " " : "") + tmp.trim() : "")).trim();
-    if (txt) txt = txt.charAt(0).toUpperCase() + txt.slice(1);
-    ta.value = txt;
+  const cap = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+  sms.recOn = true;
+  const b = $("sms-mic"); b.classList.add("rec"); b.textContent = "⏹ Sustabdyti";
+  // Android Chrome kartoja tarpinius rezultatus, todėl: continuous=false, kiekviena sesija skaičiuojama iš naujo
+  // (kumuliatyvūs įrašai sulieti), o pasibaigus sesijai tekstas „užfiksuojamas“ ir mikrofonas paleidžiamas vėl.
+  const run = () => {
+    if (!sms.recOn) return;
+    const r = new SR();
+    r.lang = "lt-LT"; r.continuous = false; r.interimResults = true; r.maxAlternatives = 1;
+    sms.base = ta.value.replace(/\s+$/, "");
+    r.onresult = (ev) => {
+      const parts = [];
+      for (let i = 0; i < ev.results.length; i++) {
+        const t = String(ev.results[i][0].transcript || "").trim(); if (!t) continue;
+        const last = parts.length ? parts[parts.length - 1] : "";
+        if (last && (t.toLowerCase().startsWith(last.toLowerCase()) || last.toLowerCase().startsWith(t.toLowerCase()))) parts[parts.length - 1] = t.length >= last.length ? t : last;
+        else parts.push(t);
+      }
+      const cur = parts.join(" ").trim();
+      ta.value = cap((sms.base + (sms.base && cur ? " " : "") + cur).trim());
+    };
+    r.onerror = (ev) => {
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { toast("Mikrofonas neleistas – leiskite naršyklės nustatymuose", true); smsStop(); }
+      else if (ev.error !== "no-speech" && ev.error !== "aborted") { log("Diktavimas: " + ev.error); toast("Diktavimo klaida: " + ev.error, true); smsStop(); }
+    };
+    r.onend = () => { if (sms.recOn) setTimeout(run, 150); };   // Android nutraukia po pauzės – tęsiame nauja sesija
+    sms.rec = r;
+    try { r.start(); } catch (e) { toast("Nepavyko įjungti mikrofono: " + e.message, true); smsStop(); }
   };
-  r.onerror = (ev) => {
-    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") { toast("Mikrofonas neleistas – leiskite naršyklės nustatymuose", true); smsStop(); }
-    else if (ev.error !== "no-speech" && ev.error !== "aborted") { log("Diktavimas: " + ev.error); toast("Diktavimo klaida: " + ev.error, true); smsStop(); }
-  };
-  r.onend = () => { if (sms.recOn) { try { r.start(); } catch (_) { smsStop(); } } };   // Android nutraukia po pauzės – tęsiame
-  try { r.start(); sms.rec = r; sms.recOn = true; const b = $("sms-mic"); b.classList.add("rec"); b.textContent = "⏹ Sustabdyti"; }
-  catch (e) { toast("Nepavyko įjungti mikrofono: " + e.message, true); }
+  run();
 }
 function initSms() {
   smsStop(); sms.project = ""; sms.sel = new Set(); sms.list = [];
