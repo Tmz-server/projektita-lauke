@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#393187">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>PROJEKTITA lauke</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <button id="btn-back" class="icon-btn" aria-label="Atgal" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
+  <h1 id="title">PROJEKTITA</h1>
+  <button id="pill" class="pill" type="button" aria-label="Siuntimo būsena">…</button>
+</header>
+
+<main id="main">
+
+  <!-- PRADŽIA -->
+  <section id="v-home" class="view" data-title="PROJEKTITA">
+    <div id="home-banner" class="banner" hidden></div>
+    <div class="grid">
+      <button class="card act" data-go="note">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11l3 3v13H5z"/><path d="M8 11h8M8 15h8"/></svg>
+        <span>Pastaba</span><small>tekstas + nuotraukos</small>
+      </button>
+      <button class="card act" data-go="marker">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.6-6-10a6 6 0 0112 0c0 4.4-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+        <span>Riboženklio foto</span><small>pasirinkti tašką</small>
+      </button>
+      <button class="card act" data-go="expense">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>
+        <span>Išlaida</span><small>kuras, parkavimas, Omniva</small>
+      </button>
+      <button class="card act" data-go="files">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span>Matavimų failai</span><small>SurPad CSV / HTML</small>
+      </button>
+    </div>
+    <button class="card wide" id="home-sync" data-go="sync" type="button">
+      <span>🔄 SurPad sinchronizacija</span><small>importas iš OneDrive (DXF/CSV) ir eksportas į OneDrive</small>
+    </button>
+    <button class="card wide" id="home-nav" type="button">
+      <span>🚗 Naviguoti</span><small>atidaryti projekto vietą Google Maps</small>
+    </button>
+    <button class="card wide" data-go="field" id="home-field" type="button">
+      <span>🗺️ Lauko žemėlapis</span><small>projekto sklypas ir mano padėtis (GPS / RTK)</small>
+    </button>
+    <button class="card wide" data-go="fm" id="home-fm" type="button">
+      <span>📏 Lauko matavimas</span><small>ruletė / Leica DISTO (Bluetooth): atkarpos tarp taškų</small>
+    </button>
+    <button class="card wide" data-go="contact" id="home-contact" type="button">
+      <span>👤 Kontaktas</span><small>pridėti žmogų prie projekto</small>
+    </button>
+    <button class="card wide" data-go="sms" id="home-sms" type="button">
+      <span>🎤 SMS balsu</span><small>padiktuoti žinutę klientui pagal projektą</small>
+    </button>
+    <button class="card wide" data-go="invoice" id="home-invoice" type="button">
+      <span>🧾 Sąskaita buhalterei</span><small>prašymas išrašyti sąskaitą (laiškas)</small>
+    </button>
+    <button class="card wide" data-go="queue" id="home-queue">
+      <span id="home-queue-title">Siuntimo eilė</span><small id="home-queue-sub">—</small>
+    </button>
+    <button class="link" data-go="settings">Nustatymai ir diagnostika</button>
+    <p class="muted center small" id="home-ver"></p>
+    <p class="center"><button type="button" class="btn ghost small" id="home-update">⟳ Atnaujinti versiją</button></p>
+  </section>
+
+  <!-- PASTABA -->
+  <section id="v-note" class="view" data-title="Nauja pastaba" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="note-project">Pasirinkite projektą…</button>
+    <label class="lbl" for="note-cat">Tipas</label>
+    <select id="note-cat"></select>
+    <label class="lbl" for="note-title">Tema</label>
+    <input id="note-title" type="text" autocomplete="off" placeholder="Trumpai, kas atsitiko / ką padaryti">
+    <label class="lbl" for="note-body">Aprašymas</label>
+    <textarea id="note-body" rows="5" placeholder="Smulkiau (nebūtina)"></textarea>
+    <label class="lbl">Nuotraukos</label>
+    <div class="row">
+      <button type="button" class="btn" id="note-cam">Fotografuoti</button>
+      <button type="button" class="btn ghost" id="note-gal">Iš galerijos</button>
+    </div>
+    <div class="thumbs" id="note-thumbs"></div>
+    <div class="bar"><button type="button" class="btn primary" id="note-save">Išsaugoti į eilę</button></div>
+  </section>
+
+  <!-- RIBOŽYMIO FOTO -->
+  <section id="v-marker" class="view" data-title="Riboženklio foto" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="marker-project">Pasirinkite projektą…</button>
+    <div id="marker-body" hidden>
+      <div class="row between">
+        <div id="marker-info" class="muted small"></div>
+        <button type="button" class="btn small ghost" id="marker-refresh">Atnaujinti taškus</button>
+      </div>
+      <div class="seg" id="marker-mode" hidden><button type="button" data-m="plan" class="on">Planas</button><button type="button" data-m="list">Sąrašas</button></div>
+      <div id="marker-nopl" class="muted small" hidden>Plano nėra: taškų koordinačių telefonas dar negavo. Kompiuteryje atidarykite projekto KADMAT taškus (programa nusiųs koordinates), tada čia spauskite „Atnaujinti taškus“.</div>
+      <input id="marker-filter" type="search" inputmode="numeric" placeholder="Ieškoti taško Nr. …" autocomplete="off">
+      <div id="marker-plan" hidden>
+        <div class="mk-box">
+          <svg id="mk-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div class="mk-zoom">
+            <button type="button" id="mk-zi" aria-label="Didinti">＋</button>
+            <button type="button" id="mk-zo" aria-label="Mažinti">－</button>
+            <button type="button" id="mk-fit" aria-label="Rodyti visus">⤢</button>
+            <button type="button" id="mk-gps" aria-label="Mano vieta">◎</button>
+          </div>
+        </div>
+        <div class="muted small" id="mk-hint">Palieskite tašką planete, tada „Fotografuoti“. Du pirštai – mastelis.</div>
+        <div id="mk-sel" class="mk-sel" hidden>
+          <div><b id="mk-sel-nr"></b> <span class="muted" id="mk-sel-k"></span><div class="small" id="mk-sel-n"></div></div>
+          <button type="button" class="btn primary" id="mk-shoot">Fotografuoti</button>
+        </div>
+      </div>
+      <div class="chips" id="marker-chips"></div>
+      <div id="marker-manual" class="manual" hidden>
+        <p class="muted small" id="marker-manual-msg"></p>
+        <div class="row">
+          <input id="marker-nr" type="text" placeholder="Taško Nr." autocomplete="off">
+          <button type="button" class="btn" id="marker-nr-go">Fotografuoti</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- KONTAKTAS -->
+  <section id="v-contact" class="view" data-title="Naujas kontaktas" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="ct-project">Pasirinkite projektą…</button>
+    <button type="button" class="btn ghost" id="ct-pick" hidden>Pasirinkti iš telefono kontaktų</button>
+    <label class="lbl" for="ct-name">Vardas, pavardė / pavadinimas</label>
+    <input id="ct-name" type="text" autocomplete="off">
+    <label class="lbl" for="ct-role">Kas jis projekte</label>
+    <input id="ct-role" type="text" list="ct-roles" autocomplete="off" placeholder="Savininkas, kaimynas, notaras…">
+    <datalist id="ct-roles"><option value="Savininkas"><option value="Bendraturtis"><option value="Užsakovo atstovas"><option value="Kaimynas"><option value="Notaras"><option value="Teisininkas"><option value="Seniūnas"><option value="Savivaldybė"><option value="Kita"></datalist>
+    <label class="lbl" for="ct-phone">Telefonas</label>
+    <input id="ct-phone" type="tel" autocomplete="off" placeholder="+370…">
+    <label class="lbl" for="ct-email">El. paštas</label>
+    <input id="ct-email" type="email" autocomplete="off">
+    <label class="lbl" for="ct-notes">Pastabos</label>
+    <textarea id="ct-notes" rows="3" placeholder="Nebūtina"></textarea>
+    <div class="bar"><button type="button" class="btn primary" id="ct-save">Išsaugoti į eilę</button></div>
+  </section>
+
+  <!-- SMS BALSU -->
+  <section id="v-sms" class="view" data-title="SMS balsu" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="sms-project">Pasirinkite projektą…</button>
+    <div id="sms-body" hidden>
+      <label class="lbl">Gavėjas</label>
+      <ul id="sms-rcpt" class="list sms-rcpt"></ul>
+      <details class="sms-add"><summary>+ Pridėti / pakeisti numerį</summary>
+        <label class="lbl" for="sms-nname">Vardas</label>
+        <input id="sms-nname" type="text" autocomplete="off" placeholder="Pvz. Jonas">
+        <label class="lbl" for="sms-nphone">Telefonas</label>
+        <input id="sms-nphone" type="tel" autocomplete="off" placeholder="+370…">
+        <div class="bar"><button type="button" class="btn small" id="sms-nsave">Išsaugoti numerį projektui</button></div>
+        <p class="muted small">Numeris įsimenamas telefone ir išsiunčiamas į sistemą (kontaktų adresyną) – ten patvirtinama „Telefono dėžutėje“.</p>
+      </details>
+      <label class="lbl" for="sms-text">Žinutė</label>
+      <textarea id="sms-text" rows="6" placeholder="Paspauskite mikrofoną ir diktuokite…"></textarea>
+      <div class="bar sms-bar">
+        <button type="button" class="btn primary" id="sms-mic">🎤 Diktuoti</button>
+        <button type="button" class="btn ghost" id="sms-clear">Išvalyti</button>
+      </div>
+      <p class="muted small" id="sms-hint"></p>
+      <div class="bar"><button type="button" class="btn primary" id="sms-send">📨 Atidaryti SMS programą</button></div>
+      <div class="bar"><button type="button" class="btn ghost small" id="sms-copy">Kopijuoti tekstą</button></div>
+    </div>
+  </section>
+
+  <!-- SĄSKAITA BUHALTEREI -->
+  <section id="v-invoice" class="view" data-title="Sąskaita buhalterei" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="inv-project">Pasirinkite projektą…</button>
+    <div id="inv-fin" class="small muted" style="margin:6px 0"></div>
+    <label class="lbl" for="inv-customer">Užsakovas</label>
+    <input id="inv-customer" type="text" autocomplete="off">
+    <label class="lbl" for="inv-work">Darbų rūšis</label>
+    <input id="inv-work" type="text" autocomplete="off">
+    <label class="lbl" for="inv-contract">Sutartis</label>
+    <input id="inv-contract" type="text" autocomplete="off" placeholder="Nr., data arba „žodinė sutartis“">
+    <div class="row cols2">
+      <div><label class="lbl" for="inv-amount">Sąskaitą išrašyti, €</label><input id="inv-amount" type="text" inputmode="decimal" placeholder="0,00"></div>
+      <div><label class="lbl" for="inv-stage">Atsiskaitymas</label><select id="inv-stage"><option>Avansas</option><option>Tarpinis mokėjimas</option><option>Galutinis atsiskaitymas</option><option>Kita</option></select></div>
+    </div>
+    <label class="lbl" for="inv-payer">Mokėtojas / sąskaitos gavėjas</label>
+    <input id="inv-payer" type="text" autocomplete="off">
+    <div class="row cols2">
+      <div><label class="lbl" for="inv-code">Įmonės / asm. kodas</label><input id="inv-code" type="text" autocomplete="off"></div>
+      <div><label class="lbl" for="inv-vat">PVM kodas</label><input id="inv-vat" type="text" autocomplete="off"></div>
+    </div>
+    <label class="lbl" for="inv-addr">Mokėtojo adresas</label>
+    <input id="inv-addr" type="text" autocomplete="off">
+    <label class="lbl" for="inv-note">Pastaba buhalterei</label>
+    <textarea id="inv-note" rows="3" placeholder="Nebūtina"></textarea>
+    <div class="bar">
+      <button type="button" class="btn primary" id="inv-send">Rengti laišką buhalterei</button>
+      <button type="button" class="btn ghost" id="inv-copy">Kopijuoti tekstą</button>
+    </div>
+    <p class="small muted" id="inv-note-to"></p>
+  </section>
+
+  <!-- IŠLAIDA -->
+  <section id="v-expense" class="view" data-title="Nauja išlaida" hidden>
+    <label class="lbl">Projektas (nebūtina)</label>
+    <button type="button" class="pick" id="exp-project">Be projekto</button>
+    <label class="lbl" for="exp-cat">Kategorija</label>
+    <select id="exp-cat"></select>
+    <div class="row cols3">
+      <div><label class="lbl" for="exp-qty">Kiekis</label><input id="exp-qty" type="text" inputmode="decimal" value="1"></div>
+      <div><label class="lbl" for="exp-unit">Vnt. kaina, €</label><input id="exp-unit" type="text" inputmode="decimal" placeholder="0,00"></div>
+      <div><label class="lbl" for="exp-amount">Suma, €</label><input id="exp-amount" type="text" inputmode="decimal" placeholder="0,00"></div>
+    </div>
+    <label class="lbl" for="exp-party">Kontrahentas</label>
+    <input id="exp-party" type="text" autocomplete="off">
+    <div class="row cols2">
+      <div><label class="lbl" for="exp-date">Data</label><input id="exp-date" type="date"></div>
+      <div><label class="lbl" for="exp-doc">Dok. Nr.</label><input id="exp-doc" type="text" autocomplete="off"></div>
+    </div>
+    <label class="lbl" for="exp-comment">Komentaras</label>
+    <input id="exp-comment" type="text" autocomplete="off">
+    <label class="lbl">Kvito nuotrauka</label>
+    <div class="row">
+      <button type="button" class="btn" id="exp-cam">Fotografuoti kvitą</button>
+      <button type="button" class="btn ghost" id="exp-gal">Iš galerijos</button>
+    </div>
+    <div class="thumbs" id="exp-thumbs"></div>
+    <div class="bar"><button type="button" class="btn primary" id="exp-save">Išsaugoti į eilę</button></div>
+  </section>
+
+  <!-- MATAVIMŲ FAILAI -->
+  <section id="v-files" class="view" data-title="Matavimų failai" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="files-project">Pasirinkite projektą…</button>
+    <p class="muted small">Pasirinkite SurPad eksportuotus CSV (ir, jei norite, HTML) failus. Kompiuteryje jie bus sudėti į projekto „04 matavimu duomenys“ dienos aplanką – pagal PASKUTINĘ faile esančią matavimo datą.</p>
+    <button type="button" class="btn" id="files-pick">Pasirinkti failus…</button>
+    <ul class="list" id="files-list"></ul>
+    <p class="muted small" id="files-info" hidden></p>
+    <div class="bar"><button type="button" class="btn primary" id="files-save">Išsaugoti į eilę</button></div>
+  </section>
+
+  <!-- SURPAD SINCHRONIZACIJA -->
+  <section id="v-sync" class="view" data-title="SurPad failai" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="sp-project">Pasirinkite projektą…</button>
+    <div class="card" id="sp-dir-box" style="padding:12px;margin-top:10px">
+      <div class="small muted">SurPad aplankas telefone</div>
+      <div id="sp-dir-name" style="font-weight:650;margin:2px 0 8px">Aplankas nepasirinktas</div>
+      <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn small" id="sp-dir-pick">Pasirinkti SurPad aplanką…</button>
+        <button type="button" class="btn small ghost" id="sp-dir-scan" hidden>Skenuoti</button>
+        <button type="button" class="btn small ghost" id="sp-dir-forget" hidden>Pamiršti</button>
+      </div>
+      <p class="muted small" style="margin:8px 0 0">Importuoti failai dedami į poaplankį „Import“ (SurPad: Import → pasirinkite tą aplanką). Eksportuojami SurPad CSV / HTML iš viso aplanko.</p>
+    </div>
+    <p class="muted small" id="sp-nodir" hidden>Ši naršyklė neleidžia pasiekti aplanko – naudokite „Atsisiųsti / Dalintis“ importui ir failų pasirinkimą eksportui (Android Chrome palaiko aplanką).</p>
+    <button type="button" class="btn primary" id="sp-sync" style="margin-top:12px;width:100%">⟳ Sinchronizuoti (importas + eksportas)</button>
+    <p class="small bad-txt-wrap" id="sp-msg" hidden style="white-space:pre-line;margin:8px 0 0"></p>
+    <label class="lbl">⬇ Importas: OneDrive → telefonas <button type="button" class="btn small ghost" id="sp-refresh" style="margin-left:6px">Atnaujinti</button></label>
+    <ul class="list" id="sp-remote"></ul>
+    <label class="lbl">⬆ Eksportas: telefonas → OneDrive</label>
+    <button type="button" class="btn small" id="sp-pick-files">Pasirinkti failus rankiniu būdu…</button>
+    <ul class="list" id="sp-local"></ul>
+    <input type="file" id="sp-in-files" accept=".csv,.htm,.html,text/csv,text/html" multiple hidden>
+    <div class="bar"><button type="button" class="btn primary" id="sp-export" disabled>Siųsti pažymėtus į OneDrive</button></div>
+  </section>
+
+  <!-- LAUKO MATAVIMAS (ruletė / DISTO) -->
+  <section id="v-fm" class="view" data-title="Lauko matavimas" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="fm-project">Pasirinkite projektą…</button>
+    <div id="fm-drafts" class="fm-drafts" hidden></div>
+    <div class="card fm-box">
+      <div class="row between">
+        <div>
+          <div id="fm-status" class="small muted">DISTO neprijungtas</div>
+          <div id="fm-big" class="fm-big">—</div>
+        </div>
+        <button type="button" class="btn" id="fm-connect">Prijungti DISTO</button>
+      </div>
+    </div>
+    <div id="fm-abris" class="card fm-ab" hidden>
+      <div class="row between"><b>Abriso juodraštis</b><span><button type="button" class="btn small primary" id="fm-ab-full">⛶ Planas</button> <button type="button" class="btn small ghost" id="fm-ab-refresh">⟳ Atnaujinti</button></span></div>
+      <div id="fm-ab-info" class="small muted"></div>
+      <div class="fm-ab-wrap">
+        <svg id="fm-ab-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet" hidden></svg>
+        <div class="fm-ab-zoom">
+          <button type="button" id="fm-ab-zin" aria-label="Didinti">＋</button>
+          <button type="button" id="fm-ab-zout" aria-label="Mažinti">－</button>
+          <button type="button" id="fm-ab-zfit" aria-label="Rodyti visą">⤢</button>
+          <button type="button" id="fm-ab-zln" class="vx" aria-label="Pripiešti linija">／</button>
+          <button type="button" id="fm-ab-zwd" class="vx" aria-label="Sutapdinti kampus">⌖</button>
+          <button type="button" id="fm-ab-zvx" class="vx" aria-label="Įterpti viršūnę į pasirinktą kraštinę" hidden>●＋</button>
+        </div>
+      </div>
+      <div class="fm-ab-tools">
+        <button type="button" class="btn small ghost" id="fm-ab-len">✎ Ruletės ilgis</button>
+        <button type="button" class="btn small ghost" id="fm-ab-move">✥ Kampai</button>
+        <button type="button" class="btn small ghost" id="fm-ab-ln">／ Linija</button>
+        <button type="button" class="btn small ghost" id="fm-ab-add">＋ Objektas</button>
+        <button type="button" class="btn small ghost" id="fm-ab-wd">⌖ Sutapdinti kampus</button>
+        <button type="button" class="btn small ghost" id="fm-ab-vxu" hidden>↶ Atšaukti keitimą</button>
+      </div>
+      <div id="fm-ab-rot" class="fm-ab-tools" hidden>
+        <span class="small muted">Pakreipti:</span>
+        <select id="fm-ab-step" aria-label="Kampo žingsnis"><option value="0.1">0,1°</option><option value="0.5">0,5°</option><option value="1" selected>1°</option><option value="2">2°</option><option value="5">5°</option></select>
+        <select id="fm-ab-pivot" aria-label="Sukimo taškas"><option value="a">apie pradžią</option><option value="m">apie vidurį</option><option value="b">apie pabaigą</option></select>
+        <button type="button" class="btn small ghost" id="fm-ab-ccw" aria-label="Sukti prieš laikrodžio rodyklę">⟲</button>
+        <button type="button" class="btn small ghost" id="fm-ab-cw" aria-label="Sukti pagal laikrodžio rodyklę">⟳</button>
+        <button type="button" class="btn small ghost" id="fm-ab-vx">＋ Viršūnė linijoje</button>
+        <button type="button" class="btn small ghost" id="fm-ab-del" hidden>✕ Šalinti objektą</button>
+      </div>
+      <div id="fm-ab-vxp" class="manual" hidden>
+        <div class="small">Palieskite liniją brėžinyje, kur įterpti viršūnę – arba įrašykite atstumą nuo kraštinės pradžios:</div>
+        <div class="row"><input id="fm-ab-vxd" type="text" inputmode="decimal" autocomplete="off" placeholder="Atstumas nuo pradžios, m"><button type="button" class="btn primary" id="fm-ab-vxok">Įdėti</button></div>
+        <div class="row"><button type="button" class="btn small ghost" id="fm-ab-vxd2">← D2</button><button type="button" class="btn small ghost" id="fm-ab-vxmid">Viduryje</button><button type="button" class="btn small ghost" id="fm-ab-vxc">✕ Uždaryti</button></div>
+      </div>
+      <div id="fm-ab-new" class="manual" hidden>
+        <div class="row cols2">
+          <div><label class="lbl" for="fm-ab-kind">Objektas</label><select id="fm-ab-kind"></select></div>
+          <div><label class="lbl" for="fm-ab-how">Kaip</label><select id="fm-ab-how"><option value="rect">Pagal ilgį (× plotį)</option><option value="draw">Braižyti pirštu</option></select></div>
+        </div>
+        <div id="fm-ab-dims" class="row cols2">
+          <div><label class="lbl" for="fm-ab-l">Ilgis, m</label><input id="fm-ab-l" type="text" inputmode="decimal" placeholder="0,00"></div>
+          <div><label class="lbl" for="fm-ab-w">Plotis, m (kontūrui)</label><input id="fm-ab-w" type="text" inputmode="decimal" placeholder="0,00"></div>
+        </div>
+        <div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="fm-ab-create">Pridėti</button></div>
+      </div>
+      <div id="fm-ab-draw" class="fm-ab-tools" hidden>
+        <button type="button" class="btn small" id="fm-ab-fin-c">Baigti (uždaras)</button>
+        <button type="button" class="btn small ghost" id="fm-ab-fin-o">Baigti (atviras)</button>
+        <button type="button" class="btn small ghost" id="fm-ab-undo">↶ Atšaukti tašką</button>
+        <button type="button" class="btn small ghost" id="fm-ab-cancel">✕</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="fm-ab-apply" checked> Pataisyti brėžinį pagal išmatuotą ilgį</label>
+      <button type="button" class="link" id="fm-ab-reset">Atstatyti pradinį brėžinį iš DWG</button>
+      <div id="fm-ab-bar" class="fm-ab-bar" hidden>
+        <div id="fm-ab-sel" class="small"></div>
+        <div class="row">
+          <input id="fm-ab-dist" type="text" inputmode="decimal" autocomplete="off" placeholder="Ruletės ilgis, m">
+          <button type="button" class="btn primary" id="fm-ab-save">Įrašyti</button>
+        </div>
+        <div class="row"><button type="button" class="btn primary" id="fm-ab-use" hidden style="flex:1">Priskirti D2</button></div>
+        <div class="row between"><span id="fm-ab-live" class="small muted">D2: —</span><button type="button" class="btn small ghost" id="fm-ab-conn">Prijungti DISTO</button></div>
+      </div>
+    </div>
+    <div class="row cols2">
+      <div><label class="lbl" for="fm-from">Nuo taško</label><input id="fm-from" type="text" list="fm-names" autocomplete="off" autocapitalize="characters" placeholder="pvz. K1"></div>
+      <div><label class="lbl" for="fm-to">Iki taško</label><input id="fm-to" type="text" list="fm-names" autocomplete="off" autocapitalize="characters" placeholder="pvz. R5"></div>
+    </div>
+    <datalist id="fm-names"></datalist>
+    <div class="row cols2">
+      <div><label class="lbl" for="fm-dist">Atstumas, m</label><input id="fm-dist" type="text" inputmode="decimal" placeholder="0,000"></div>
+      <div><label class="lbl" for="fm-note">Pastaba</label><input id="fm-note" type="text" autocomplete="off" placeholder="nebūtina"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="fm-chain"> Grandinė: kita atkarpa prasideda ten, kur ši baigėsi</label>
+    <label class="chk"><input type="checkbox" id="fm-auto"> Įrašyti automatiškai, kai ateina matavimas iš DISTO</label>
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="btn primary" id="fm-add">Įrašyti atkarpą</button>
+      <button type="button" class="btn ghost" id="fm-swap" aria-label="Sukeisti Nuo ir Iki">⇄</button>
+    </div>
+    <h2>Atkarpos</h2>
+    <ul class="list" id="fm-list"></ul>
+    <label class="lbl" for="fm-sketch">Eskizo pastaba (nebūtina)</label>
+    <textarea id="fm-sketch" rows="2" placeholder="Pvz. matuota nuo pastato kampų iki ribos taško prie tvoros"></textarea>
+    <div class="bar"><button type="button" class="btn primary" id="fm-save">Išsaugoti į eilę</button></div>
+  </section>
+
+  <!-- EILĖ -->
+  <section id="v-queue" class="view" data-title="Siuntimo eilė" hidden>
+    <div class="row">
+      <button type="button" class="btn primary" id="queue-send">Siųsti dabar</button>
+      <button type="button" class="btn ghost" id="queue-clean">Išvalyti išsiųstus</button>
+    </div>
+    <p class="muted small" id="queue-msg"></p>
+    <ul class="list" id="queue-list"></ul>
+  </section>
+
+  <!-- LAUKO ŽEMĖLAPIS -->
+  <section id="v-field" class="view" data-title="Lauko žemėlapis" hidden>
+    <div id="field-start">
+      <label class="lbl">Projektas</label>
+      <button type="button" class="pick" id="field-project">Pasirinkite projektą…</button>
+      <p class="muted small">„Sklypas pagal mano vietą“: kompiuteris suranda jūsų vietos sklypą ir besiribojančius (≤ 0,5 m) iš „Ribos“ SHP. Pasirinkus projektą: kompiuteris (PROJEKTITA turi būti atidaryta) paruoš šio projekto sklypą, kaimynus ir objekto tašką. Telefonas paketą atsisiunčia, iš OneDrive jį ištrina ir laiko tik čia, kol paspausite „Baigti ir ištrinti“ (arba 3 dienas).</p>
+      <button type="button" class="btn primary wide100" id="field-get">Gauti lauko paketą</button>
+      <button type="button" class="btn primary wide100" id="field-here">📍 Sklypas pagal mano vietą</button>
+      <button type="button" class="btn primary wide100" id="field-lpnear">📌 Vietiniai punktai pagal mano vietą</button>
+      <button type="button" class="btn ghost wide100" id="field-test">Testas be projekto (mano vieta)</button>
+      <div id="field-wait" class="banner" hidden><span id="field-wait-txt"></span> <button type="button" class="btn small ghost" id="field-cancel" hidden>Atšaukti</button></div>
+      <h2 id="field-saved-h" hidden>Telefone esantys paketai</h2>
+      <ul id="field-saved" class="list"></ul>
+      <button type="button" class="btn ghost" id="field-clear" hidden>Ištrinti visus lauko duomenis</button>
+    </div>
+    <div id="field-map-wrap" hidden>
+      <div class="fld-info" id="field-info"></div>
+      <div class="fld-map">
+        <canvas id="field-canvas"></canvas>
+        <div class="fld-ctl">
+          <button type="button" id="field-zin" aria-label="Priartinti">+</button>
+          <button type="button" id="field-zout" aria-label="Nutolinti">−</button>
+          <button type="button" id="field-center" aria-label="Centruoti į mane">◎</button>
+          <button type="button" id="field-bg" aria-label="Fono žemėlapis">🗺</button>
+          <button type="button" id="field-lp" aria-label="Vietiniai punktai" hidden>📌</button>
+        </div>
+        <div class="fld-lp" id="field-lp-pop" hidden><button type="button" class="x" id="field-lp-x" aria-label="Uždaryti">×</button><div id="field-lp-body"></div></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="btn small ghost" id="field-fit">Visas sklypas</button>
+        <button type="button" class="btn small ghost" id="field-mark">Žyma čia</button>
+        <button type="button" class="btn small" id="field-ar">📷 AR</button>
+        <button type="button" class="btn small" id="field-done">Baigti ir ištrinti</button>
+      </div>
+      <p id="field-legend" class="muted small"></p>
+    </div>
+  </section>
+
+  <!-- NUSTATYMAI -->
+  <section id="v-settings" class="view" data-title="Nustatymai" hidden>
+    <h2>Paskyra</h2>
+    <p id="set-account" class="muted"></p>
+    <div class="row">
+      <button type="button" class="btn primary" id="set-login">Prisijungti su Microsoft</button>
+      <button type="button" class="btn ghost" id="set-logout">Atsijungti</button>
+    </div>
+    <h2>Įrenginys</h2>
+    <label class="lbl" for="set-device">Įrenginio vardas (matomas importo lange)</label>
+    <input id="set-device" type="text" autocomplete="off">
+    <h2>Microsoft programa (vienkartinis nustatymas)</h2>
+    <label class="lbl" for="set-client">Application (client) ID</label>
+    <input id="set-client" type="text" autocomplete="off" spellcheck="false">
+    <label class="lbl" for="set-tenant">Directory (tenant) ID</label>
+    <input id="set-tenant" type="text" autocomplete="off" spellcheck="false">
+    <label class="lbl" for="set-path">OneDrive aplankas telefono dėžutei</label>
+    <input id="set-path" type="text" autocomplete="off" spellcheck="false">
+    <div class="bar"><button type="button" class="btn primary" id="set-save">Išsaugoti nustatymus</button></div>
+    <h2>Duomenys iš kompiuterio</h2>
+    <p class="muted small" id="set-data"></p>
+    <button type="button" class="btn" id="set-refresh">Atnaujinti projektų sąrašą</button>
+    <button type="button" class="btn ghost" id="set-fieldclear">Ištrinti visus lauko duomenis</button>
+    <button type="button" class="btn" id="set-lpreload">Atnaujinti vietinius punktus (iš OneDrive)</button>
+    <button type="button" class="btn" id="set-lplink">Susieti nuotraukas su punktais (photo)</button>
+    <p class="muted small" id="set-lpinfo"></p>
+    <h2>Diagnostika</h2>
+    <pre id="set-log" class="log"></pre>
+    <div class="row">
+      <button type="button" class="btn ghost" id="set-copylog">Kopijuoti žurnalą</button>
+      <button type="button" class="btn ghost" id="set-clearlog">Išvalyti</button>
+    </div>
+  </section>
+</main>
+
+<!-- AR KAMEROS VAIZDAS -->
+<div id="ar" hidden>
+  <video id="ar-video" playsinline muted autoplay></video>
+  <canvas id="ar-canvas"></canvas>
+  <div id="ar-hud" class="ar-hud"></div>
+  <div id="ar-msg" class="ar-msg"></div>
+  <div class="ar-bar">
+    <div id="ar-panel" class="ar-panel" hidden>
+      <div class="ar-row">
+        <button type="button" id="ar-left" aria-label="Perstumti kairėn">◀ 1°</button>
+        <button type="button" id="ar-right" aria-label="Perstumti dešinėn">1° ▶</button>
+        <button type="button" id="ar-up" aria-label="Pakelti taškus">▲ 0,5°</button>
+        <button type="button" id="ar-down" aria-label="Nuleisti taškus">▼ 0,5°</button>
+      </div>
+      <div class="ar-row">
+        <button type="button" id="ar-fov-">FOV −</button>
+        <button type="button" id="ar-fov+">FOV +</button>
+        <button type="button" id="ar-h">Aukštis</button>
+        <button type="button" id="ar-reset">Atstatyti</button>
+      </div>
+      <div class="ar-row">
+        <button type="button" id="ar-bh">Linijos aukštis virš žemės</button>
+      </div>
+    </div>
+    <div class="ar-row">
+      <button type="button" id="ar-cal" class="main">Sulygiuoti pagal tašką</button>
+      <button type="button" id="ar-fix">📌 Fiksuoti vietą</button>
+    </div>
+    <div class="ar-row">
+      <button type="button" id="ar-cfg">⚙ Kalibravimas</button>
+      <button type="button" id="ar-close">Uždaryti</button>
+    </div>
+  </div>
+  <div id="ar-pick" class="ar-pick" hidden>
+    <div class="ar-pick-card">
+      <div class="sheet-head"><strong>Į kurį tašką nukreipta kryptis?</strong><button type="button" class="icon-btn" id="ar-pick-close" aria-label="Uždaryti">✕</button></div>
+      <p class="muted small">Atsistokite vienoje vietoje ir nutaikykite centrinį kryžiuką į tikrą tašką ant ŽEMĖS natūroje (pvz. riboženklį), tada pasirinkite jį sąraše. Taip sulygiuojama ir kryptis, ir pasvirimas.</p>
+      <ul id="ar-pick-list" class="list pick-list"></ul>
+    </div>
+  </div>
+</div>
+
+<!-- PROJEKTO PASIRINKIMAS -->
+<div id="picker" class="sheet" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <strong id="picker-title">Projektas</strong>
+      <button type="button" class="icon-btn" id="picker-close" aria-label="Uždaryti">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <input id="picker-q" type="search" placeholder="Ieškoti pagal PRJ, užsakovą, vietovę…" autocomplete="off">
+    <label class="chk"><input type="checkbox" id="picker-completed"> Rodyti ir užbaigtus</label>
+    <ul class="list pick-list" id="picker-list"></ul>
+    <div class="manual-prj">
+      <input id="picker-manual" type="text" placeholder="Arba įrašykite PRJ numerį (pvz. PRJ491)" autocomplete="off" autocapitalize="characters">
+      <button type="button" class="btn" id="picker-manual-ok">Naudoti</button>
+    </div>
+    <p class="muted small" id="picker-note"></p>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<input type="file" id="in-cam" accept="image/*" capture="environment" hidden>
+<input type="file" id="in-gal" accept="image/*" multiple hidden>
+<input type="file" id="in-files" accept=".csv,.htm,.html,text/csv,text/html,text/plain" multiple hidden>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

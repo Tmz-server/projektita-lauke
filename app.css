@@ -204,3 +204,8 @@ input:focus,select:focus,textarea:focus,.pick:focus{outline:2px solid var(--prim
 .sms-bar{display:flex;gap:10px}.sms-bar .btn{flex:1}
 #sms-mic.rec{background:#c62828;border-color:#c62828;color:#fff;animation:smspulse 1.2s infinite}
 @keyframes smspulse{50%{opacity:.7}}
+
+/* SurPad sinchronizacija */
+#sp-msg.bad-txt{color:var(--bad)}
+
+#field-forest.on{outline:3px solid #2e8b3c;outline-offset:-3px}

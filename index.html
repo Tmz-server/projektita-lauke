@@ -42,6 +42,9 @@
         <span>Matavimų failai</span><small>SurPad CSV / HTML</small>
       </button>
     </div>
+    <button class="card wide" id="home-sync" data-go="sync" type="button">
+      <span>🔄 SurPad sinchronizacija</span><small>importas iš OneDrive (DXF/CSV) ir eksportas į OneDrive</small>
+    </button>
     <button class="card wide" id="home-nav" type="button">
       <span>🚗 Naviguoti</span><small>atidaryti projekto vietą Google Maps</small>
     </button>
@@ -243,6 +246,32 @@
     <div class="bar"><button type="button" class="btn primary" id="files-save">Išsaugoti į eilę</button></div>
   </section>
 
+  <!-- SURPAD SINCHRONIZACIJA -->
+  <section id="v-sync" class="view" data-title="SurPad failai" hidden>
+    <label class="lbl">Projektas</label>
+    <button type="button" class="pick" id="sp-project">Pasirinkite projektą…</button>
+    <div class="card" id="sp-dir-box" style="padding:12px;margin-top:10px">
+      <div class="small muted">SurPad aplankas telefone</div>
+      <div id="sp-dir-name" style="font-weight:650;margin:2px 0 8px">Aplankas nepasirinktas</div>
+      <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn small" id="sp-dir-pick">Pasirinkti SurPad aplanką…</button>
+        <button type="button" class="btn small ghost" id="sp-dir-scan" hidden>Skenuoti</button>
+        <button type="button" class="btn small ghost" id="sp-dir-forget" hidden>Pamiršti</button>
+      </div>
+      <p class="muted small" style="margin:8px 0 0">Importuoti failai dedami į poaplankį „Import“ (SurPad: Import → pasirinkite tą aplanką). Eksportuojami SurPad CSV / HTML iš viso aplanko.</p>
+    </div>
+    <p class="muted small" id="sp-nodir" hidden>Ši naršyklė neleidžia pasiekti aplanko – naudokite „Atsisiųsti / Dalintis“ importui ir failų pasirinkimą eksportui (Android Chrome palaiko aplanką).</p>
+    <button type="button" class="btn primary" id="sp-sync" style="margin-top:12px;width:100%">⟳ Sinchronizuoti (importas + eksportas)</button>
+    <p class="small bad-txt-wrap" id="sp-msg" hidden style="white-space:pre-line;margin:8px 0 0"></p>
+    <label class="lbl">⬇ Importas: OneDrive → telefonas <button type="button" class="btn small ghost" id="sp-refresh" style="margin-left:6px">Atnaujinti</button></label>
+    <ul class="list" id="sp-remote"></ul>
+    <label class="lbl">⬆ Eksportas: telefonas → OneDrive</label>
+    <button type="button" class="btn small" id="sp-pick-files">Pasirinkti failus rankiniu būdu…</button>
+    <ul class="list" id="sp-local"></ul>
+    <input type="file" id="sp-in-files" accept=".csv,.htm,.html,text/csv,text/html" multiple hidden>
+    <div class="bar"><button type="button" class="btn primary" id="sp-export" disabled>Siųsti pažymėtus į OneDrive</button></div>
+  </section>
+
   <!-- LAUKO MATAVIMAS (ruletė / DISTO) -->
   <section id="v-fm" class="view" data-title="Lauko matavimas" hidden>
     <label class="lbl">Projektas</label>
@@ -379,6 +408,7 @@
           <button type="button" id="field-center" aria-label="Centruoti į mane">◎</button>
           <button type="button" id="field-bg" aria-label="Fono žemėlapis">🗺</button>
           <button type="button" id="field-lp" aria-label="Vietiniai punktai" hidden>📌</button>
+          <button type="button" id="field-forest" aria-label="Miškų ribos">🌲</button>
         </div>
         <div class="fld-lp" id="field-lp-pop" hidden><button type="button" class="x" id="field-lp-x" aria-label="Uždaryti">×</button><div id="field-lp-body"></div></div>
       </div>

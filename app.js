@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.16.1";
+const VERSION = "1.18.0";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -424,7 +424,7 @@ async function refreshBuildings(prj, silent) {
 }
 
 /* ------------------------------------------------------------------ UI pagrindas */
-const views = ["home", "note", "marker", "expense", "files", "contact", "sms", "invoice", "field", "fm", "queue", "settings"];
+const views = ["home", "note", "marker", "expense", "files", "sync", "contact", "sms", "invoice", "field", "fm", "queue", "settings"];
 const stack = [];
 function show(name, push = true) {
   views.forEach((v) => { $("v-" + v).hidden = v !== name; });
@@ -1117,6 +1117,256 @@ function bindFiles() {
   };
 }
 
+
+/* ------------------------------------------------------------------ SURPAD SINCHRONIZACIJA
+   Importas: OneDrive „Phone/Input/<PRJ>“ (kompiuteris ten deda DXF/CSV) → telefono SurPad aplanko poaplankis „Import“.
+   Eksportas: telefono SurPad aplanko CSV/HTML → eilė (measure_files) → kompiuteryje „04 matavimu duomenys“.
+   Aplanko prieigai naudojamas File System Access API (Chrome / Android); be jo – įprastas failų pasirinkimas, atsisiuntimas ir „Dalintis“. */
+const SPS = { root: "Phone/Input", sub: "Import", exts: ["csv", "html", "htm"], impExts: ["dxf", "dwg", "csv", "txt"], depth: 3, maxFiles: 300 };
+const sp = { project: "", dir: null, remote: [], local: [], extra: [], busy: false };
+const SP_LS = "prj_surpad_sync";
+const spHasDir = () => typeof window.showDirectoryPicker === "function";
+function spRead() { try { return Object.assign({ imported: {}, exported: {} }, JSON.parse(localStorage.getItem(SP_LS) || "{}")); } catch (_) { return { imported: {}, exported: {} }; } }
+function spWrite(s) {
+  try {   // sutvarkome: paliekame ne daugiau kaip 600 naujausių įrašų
+    for (const k of ["imported", "exported"]) { const ks = Object.keys(s[k]); if (ks.length > 600) ks.slice(0, ks.length - 600).forEach((x) => delete s[k][x]); }
+    localStorage.setItem(SP_LS, JSON.stringify(s));
+  } catch (_) { /* */ }
+}
+const spExt = (n) => (String(n).match(/\.([A-Za-z0-9]+)$/) || [, ""])[1].toLowerCase();
+const spKb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const spDt = (t) => { const d = new Date(t); return isNaN(d) ? "" : `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`.replace(/^(\d)-/, "0$1-"); };
+function spMsg(t, bad) { const m = $("sp-msg"); if (!m) return; m.textContent = t || ""; m.classList.toggle("bad-txt", !!bad); m.hidden = !t; }
+
+async function spLoadDir() {
+  sp.dir = null;
+  if (!spHasDir()) return;
+  try { const r = await DB.get("cache", "surpad_dir"); if (r && r.handle) sp.dir = r.handle; } catch (e) { log("SurPad aplanko nuoroda: " + e.message); }
+}
+async function spPerm(h, write) {   // turi būti iškviesta po paspaudimo
+  const o = { mode: write ? "readwrite" : "read" };
+  try {
+    if ((await h.queryPermission(o)) === "granted") return true;
+    return (await h.requestPermission(o)) === "granted";
+  } catch (e) { log("Leidimas aplankui: " + e.message); return false; }
+}
+async function spPickDir() {
+  try {
+    const h = await window.showDirectoryPicker({ id: "surpad", mode: "readwrite" });
+    sp.dir = h;
+    try { await DB.put("cache", { key: "surpad_dir", handle: h }); } catch (e) { log("Aplanko neįmanoma įsiminti: " + e.message); }
+    renderSync(); spScanLocal();
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    toast("Aplanko pasirinkti nepavyko: " + (e && e.message), true);
+  }
+}
+async function spForgetDir() { sp.dir = null; sp.local = []; try { await DB.del("cache", "surpad_dir"); } catch (_) { /* */ } renderSync(); }
+
+/* ---- importas: OneDrive → telefonas ---- */
+async function spListRemote() {
+  if (!sp.project) throw new Error("Pasirinkite projektą");
+  const rel = `${SPS.root}/${sp.project}`;
+  let url = `${GRAPH}/me/drive/root:/${encPath(rel)}:/children?$select=id,name,size,lastModifiedDateTime,file,@microsoft.graph.downloadUrl&$top=200`; const all = [];
+  while (url) {
+    const r = await graphFetch(url, { method: "GET" });
+    if (r.status === 404) return [];
+    if (!r.ok) throw httpErr(r, await r.text());
+    const j = await r.json(); all.push(...(j.value || []).filter((x) => x.file && SPS.impExts.includes(spExt(x.name)))); url = j["@odata.nextLink"] || null;
+  }
+  return all.sort((a, b) => (a.lastModifiedDateTime < b.lastModifiedDateTime ? 1 : -1));
+}
+async function spDownload(it) {
+  let dl = it["@microsoft.graph.downloadUrl"], r;
+  if (dl) { try { r = await fetch(dl); } catch (_) { r = null; } }
+  if (!r || !r.ok) r = await graphFetch(`${GRAPH}/me/drive/items/${encodeURIComponent(it.id)}/content`, { method: "GET" });
+  if (!r.ok) throw httpErr(r, "");
+  return await r.blob();
+}
+async function spImportDir() { return await sp.dir.getDirectoryHandle(SPS.sub, { create: true }); }
+async function spSaveToDir(it, blob) {
+  const d = await spImportDir();
+  const fh = await d.getFileHandle(it.name, { create: true });
+  const w = await fh.createWritable(); await w.write(blob); await w.close();
+}
+function spMime(name) { const e = spExt(name); return e === "csv" ? "text/csv" : e === "txt" ? "text/plain" : e === "dxf" ? "application/dxf" : "application/octet-stream"; }
+function spSaveAs(it, blob) {   // be aplanko: Dalintis (į SurPad) arba atsisiuntimas
+  const f = new File([blob], it.name, { type: spMime(it.name) });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) {
+    return navigator.share({ files: [f], title: it.name }).catch((e) => { if (e && e.name === "AbortError") return; throw e; });
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = it.name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+async function spImportOne(it, viaShare) {
+  const blob = await spDownload(it);
+  if (sp.dir && !viaShare) {
+    if (!(await spPerm(sp.dir, true))) throw new Error("Aplankui nesuteiktas rašymo leidimas");
+    await spSaveToDir(it, blob);
+  } else await spSaveAs(it, blob);
+  const s = spRead(); s.imported[it.id] = it.lastModifiedDateTime; spWrite(s);
+}
+async function spRefreshRemote() {
+  const ul = $("sp-remote"); 
+  if (!sp.project) { sp.remote = []; renderSync(); return; }
+  if (!navigator.onLine || !Auth.signedIn()) { spMsg(!navigator.onLine ? "Be ryšio – OneDrive sąrašas nepasiekiamas." : "Neprisijungta – Nustatymai → Prisijungti.", true); return; }
+  ul.innerHTML = '<li class="muted">Kraunama…</li>';
+  try { sp.remote = await spListRemote(); spMsg(""); }
+  catch (e) { sp.remote = []; spMsg("OneDrive sąrašo gauti nepavyko: " + e.message, true); }
+  renderSync();
+}
+
+/* ---- eksportas: telefonas → OneDrive ---- */
+const spKey = (f, rel) => `${rel}|${f.size}|${f.lastModified}`;
+async function spWalk(dir, rel, depth, out) {
+  for await (const [name, h] of dir.entries()) {
+    if (out.length >= SPS.maxFiles) return;
+    if (h.kind === "directory") {
+      if (depth < SPS.depth && !(depth === 0 && name === SPS.sub) && !name.startsWith(".")) await spWalk(h, rel + name + "/", depth + 1, out);
+    } else if (SPS.exts.includes(spExt(name))) {
+      try { const f = await h.getFile(); out.push({ file: f, handle: h, rel: rel + name, key: spKey(f, rel + name) }); } catch (_) { /* */ }
+    }
+  }
+}
+async function spScanLocal() {
+  if (!sp.dir) return;
+  try {
+    if (!(await spPerm(sp.dir, false))) { spMsg("Aplankui reikia leidimo – paspauskite „Skenuoti“.", true); sp.local = []; renderSync(); return; }
+    const out = []; await spWalk(sp.dir, "", 0, out);
+    out.sort((a, b) => b.file.lastModified - a.file.lastModified);
+    const done = spRead().exported;
+    out.forEach((o) => { o.sent = !!done[o.key]; o.sel = !o.sent; });
+    sp.local = out; spMsg("");
+  } catch (e) { sp.local = []; spMsg("Aplanko perskaityti nepavyko: " + e.message, true); }
+  renderSync();
+}
+function spGuessProject(o) { const m = (o.rel || o.file.name).match(/PRJ\d+(?:-\d+)?/i); return m ? m[0].toUpperCase() : ""; }
+async function spExport(list) {
+  const groups = new Map();
+  for (const o of list) {
+    const p = spGuessProject(o) || sp.project;
+    if (!p) throw new Error("Pasirinkite projektą (failo varde PRJ numerio nėra)");
+    if (!groups.has(p)) groups.set(p, []); groups.get(p).push(o);
+  }
+  const s = spRead(); let n = 0;
+  for (const [prj, arr] of groups) {
+    await Promise.all(arr.map((o) => mfScan(o.file)));
+    const dates = arr.flatMap((o) => o.file._dates || []).sort(); const last = dates.length ? dates[dates.length - 1] : "";
+    await enqueue("measure_files", last ? { project_no: prj, measure_date: last } : { project_no: prj },
+      arr.map((o) => ({ blob: o.file, origName: o.file.name })), `${prj}: SurPad sinchr. – ${arr.map((o) => o.file.name).join(", ")}${last ? " · " + last : ""}`);
+    arr.forEach((o) => { s.exported[o.key] = 1; o.sent = true; o.sel = false; n++; });
+  }
+  spWrite(s); return n;
+}
+
+/* ---- sinchronizavimas vienu paspaudimu ---- */
+async function spSync() {
+  if (sp.busy) return;
+  if (!sp.project) return toast("Pasirinkite projektą", true);
+  sp.busy = true; $("sp-sync").disabled = true; renderSync();
+  const res = [];
+  try {
+    if (sp.dir && !(await spPerm(sp.dir, true))) throw new Error("Aplankui nesuteiktas leidimas");
+    // 1) importas
+    let imp = 0, impErr = "";
+    if (navigator.onLine && Auth.signedIn()) {
+      try {
+        sp.remote = await spListRemote();
+        if (sp.dir) {
+          const done = spRead().imported;
+          for (const it of sp.remote.filter((x) => done[x.id] !== x.lastModifiedDateTime)) { await spImportOne(it, false); imp++; }
+        }
+      } catch (e) { impErr = e.message; }
+    } else impErr = "nėra ryšio / neprisijungta";
+    res.push(impErr ? `Importas: klaida (${impErr})` : (sp.dir ? `Importas: ${imp} nauj. failų → telefono aplankas „${SPS.sub}“` : `Importas: OneDrive rasta ${sp.remote.length} f. (aplankas nepasirinktas – naudokite „Atsisiųsti“)`));
+    // 2) eksportas
+    if (sp.dir) {
+      await spScanLocal();
+      const fresh = sp.local.filter((o) => !o.sent && o.sel);
+      if (fresh.length) { const n = await spExport(fresh); res.push(`Eksportas: ${n} f. įrašyta į eilę`); }
+      else res.push("Eksportas: naujų failų nėra");
+    } else res.push("Eksportas: pasirinkite SurPad aplanką arba failus rankiniu būdu");
+  } catch (e) { res.push("Klaida: " + e.message); }
+  sp.busy = false; $("sp-sync").disabled = false;
+  spMsg(res.join("\n"), res.some((x) => /klaida/i.test(x)));
+  renderSync();
+}
+
+function renderSync() {
+  if (!$("v-sync")) return;
+  setPick($("sp-project"), sp.project, "Pasirinkite projektą…");
+  const hasDir = spHasDir();
+  $("sp-dir-box").hidden = !hasDir;
+  $("sp-nodir").hidden = hasDir;
+  $("sp-dir-name").textContent = sp.dir ? "📁 " + sp.dir.name : "Aplankas nepasirinktas";
+  $("sp-dir-pick").textContent = sp.dir ? "Keisti…" : "Pasirinkti SurPad aplanką…";
+  $("sp-dir-scan").hidden = !sp.dir; $("sp-dir-forget").hidden = !sp.dir;
+  // importas
+  const ul = $("sp-remote"); ul.innerHTML = "";
+  const done = spRead().imported;
+  if (!sp.project) { ul.innerHTML = '<li class="muted">Pasirinkite projektą.</li>'; }
+  else if (!sp.remote.length) { ul.innerHTML = `<li class="muted">OneDrive aplanke „${esc(SPS.root)}/${esc(sp.project)}“ failų nėra (kompiuteryje: SurPad mygtukas PRJ_FPP įrankių juostoje).</li>`; }
+  sp.remote.forEach((it) => {
+    const li = document.createElement("li"); const isNew = done[it.id] !== it.lastModifiedDateTime;
+    li.innerHTML = `<div class="t">${esc(it.name)}${isNew ? ' <span class="st pending">nauja</span>' : ""}</div><div class="s">${spKb(it.size || 0)} · ${esc(spDt(it.lastModifiedDateTime))}</div>` +
+      `<div class="acts"><button type="button" class="btn small" data-a="save">${sp.dir ? "Į SurPad aplanką" : "Atsisiųsti"}</button>${sp.dir ? '<button type="button" class="btn small ghost" data-a="share">Dalintis…</button>' : ""}</div>`;
+    li.querySelectorAll("button").forEach((b) => { b.onclick = async () => {
+      b.disabled = true;
+      try { await spImportOne(it, b.dataset.a === "share"); toast(sp.dir && b.dataset.a === "save" ? `Įrašyta: ${SPS.sub}/${it.name}` : "Atlikta"); renderSync(); }
+      catch (e) { toast("Nepavyko: " + e.message, true); b.disabled = false; }
+    }; });
+    ul.appendChild(li);
+  });
+  // eksportas
+  const ul2 = $("sp-local"); ul2.innerHTML = "";
+  const all = sp.local.concat(sp.extra);
+  if (!sp.dir && !sp.extra.length) ul2.innerHTML = '<li class="muted">Pasirinkite SurPad aplanką arba failus rankiniu būdu.</li>';
+  else if (!all.length) ul2.innerHTML = `<li class="muted">CSV / HTML failų aplanke nerasta.</li>`;
+  all.forEach((o) => {
+    const li = document.createElement("li"); const g = spGuessProject(o);
+    li.innerHTML = `<label class="chk" style="margin:0;color:inherit"><input type="checkbox" ${o.sel ? "checked" : ""}><span><b>${esc(o.file.name)}</b>${o.sent ? ' <span class="st sent">išsiųsta</span>' : ""}<br><span class="s">${esc(o.rel !== o.file.name ? o.rel + " · " : "")}${spKb(o.file.size)} · ${esc(spDt(o.file.lastModified))}${g ? " · " + esc(g) : ""}</span></span></label>`;
+    li.querySelector("input").onchange = (e) => { o.sel = e.target.checked; $("sp-export").disabled = !all.some((x) => x.sel); };
+    ul2.appendChild(li);
+  });
+  $("sp-export").disabled = sp.busy || !all.some((x) => x.sel);
+}
+function initSync() {
+  const last = (cfg.recents && cfg.recents[0]) || "";
+  if (!sp.project && last) sp.project = last;
+  sp.remote = []; sp.extra = []; spMsg("");
+  renderSync();
+  spLoadDir().then(() => { renderSync(); if (sp.dir) spScanLocal(); });
+  if (sp.project) spRefreshRemote();
+}
+function bindSync() {
+  $("sp-project").onclick = () => openPicker((p) => { sp.project = p; rememberProject(p); sp.remote = []; renderSync(); spRefreshRemote(); });
+  $("sp-dir-pick").onclick = spPickDir;
+  $("sp-dir-scan").onclick = async () => { if (sp.dir && (await spPerm(sp.dir, true))) spScanLocal(); };
+  $("sp-dir-forget").onclick = spForgetDir;
+  $("sp-refresh").onclick = spRefreshRemote;
+  $("sp-sync").onclick = spSync;
+  $("sp-pick-files").onclick = async () => {
+    if (window.showOpenFilePicker) {
+      try {
+        const hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: "SurPad failai", accept: { "text/csv": [".csv"], "text/html": [".htm", ".html"] } }] });
+        for (const h of hs) { const f = await h.getFile(); const o = { file: f, handle: h, rel: f.name, key: spKey(f, f.name) }; o.sent = !!spRead().exported[o.key]; o.sel = !o.sent; sp.extra.push(o); }
+        renderSync(); return;
+      } catch (e) { if (e && e.name === "AbortError") return; }
+    }
+    $("sp-in-files").value = ""; $("sp-in-files").click();
+  };
+  $("sp-in-files").onchange = (ev) => {
+    for (const f of Array.from(ev.target.files || [])) { const o = { file: f, rel: f.name, key: spKey(f, f.name) }; o.sent = !!spRead().exported[o.key]; o.sel = !o.sent; sp.extra.push(o); }
+    ev.target.value = ""; renderSync();
+  };
+  $("sp-export").onclick = async () => {
+    const list = sp.local.concat(sp.extra).filter((o) => o.sel);
+    if (!list.length) return toast("Nepažymėta failų", true);
+    try { const n = await spExport(list); toast(`Į eilę įrašyta failų: ${n}`); renderSync(); }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
 /* ------------------------------------------------------------------ EILĖ */
 const STATE_TXT = { pending: "Laukia", sending: "Siunčiama…", sent: "Išsiųsta", error: "Klaida" };
 const TYPE_TXT = { note: "Pastaba", expense: "Išlaida", measure_files: "Matavimų failai", marker_photo: "Riboženklio foto", contact: "Kontaktas" };
@@ -1295,7 +1545,7 @@ async function ribosRange(it, a, b) {
   try { if (r.body) r.body.cancel(); } catch (_) { /* */ }
   throw new Error("Range užklausa: HTTP " + r.status);
 }
-async function ribosDownload(it, label) {
+async function ribosDownload(it, label, onProg) {
   const r = await fetch(it.dl);
   if (!r.ok) throw new Error("Atsisiuntimas: HTTP " + r.status);
   const total = it.size || Number(r.headers.get("Content-Length")) || 0;
@@ -1305,7 +1555,7 @@ async function ribosDownload(it, label) {
     const { done, value } = await rd.read(); if (done) break;
     parts.push(value); got += value.length;
     const now = Date.now();
-    if (now - lastT > 400) { lastT = now; setWaitBanner(`Siunčiamas sluoksnis „${label}“: ${(got / 1048576).toFixed(1)}${total ? " / " + (total / 1048576).toFixed(1) : ""} MB (tik pirmą kartą)…`); }
+    if (now - lastT > 400) { lastT = now; const m = `Siunčiamas sluoksnis „${label}“: ${(got / 1048576).toFixed(1)}${total ? " / " + (total / 1048576).toFixed(1) : ""} MB (tik pirmą kartą)…`; if (onProg) onProg(m); else setWaitBanner(m); }
   }
   const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
   return out.buffer;
@@ -1615,7 +1865,9 @@ function openFieldMap(pkg, opts = {}) {
   const notes = (pkg.notes || []).join(" · ");
   MAP.legendBase = (notes ? notes + " · " : "") + "Mėlyna – projekto sklypas, pilka – kaimynai, raudona – objekto taškas, oranžinis – jūsų žymos, mėlynas apskritimas – jūsų padėtis.";
   updateLegend();
+  forReset(); $("field-forest").classList.toggle("on", forOn());
   initCanvas(); fitMap(); startFieldWatch(); drawMap(); updateFieldInfo(); lpAttach(pkg);
+  if (forOn()) forLoad(true);
 }
 function closeFieldMap() {
   fld.mapOpen = false; stopFieldWatch();
@@ -1653,6 +1905,11 @@ function initCanvas() {
     $("field-fit").onclick = () => { MAP.follow = false; fitMap(); drawMap(); };
     $("field-lp").onclick = () => { cfg.mapLp = !lpOn(); saveCfg(cfg); if (!lpOn()) hideLpPop(); toast(cfg.mapLp ? "Vietiniai punktai rodomi" : "Vietiniai punktai paslėpti"); drawMap(); };
     $("field-lp-x").onclick = () => { hideLpPop(); drawMap(); };
+    $("field-forest").onclick = () => {
+      cfg.mapForest = !forOn(); saveCfg(cfg); $("field-forest").classList.toggle("on", forOn());
+      if (forOn()) { toast("Miškų ribos įjungtos (OneDrive Mishkai)"); forLoad(true); } else { FOR.gen++; FOR.sel = null; hideLpPop(); toast("Miškų ribos paslėptos"); }
+      updateLegend(); drawMap();
+    };
     $("field-bg").onclick = () => { cfg.mapBg = !bgOn(); saveCfg(cfg); toast(cfg.mapBg ? "OSM fonas įjungtas" : "OSM fonas išjungtas"); drawMap(); };
     if (window.ResizeObserver) { fld.ro = new ResizeObserver(() => { sizeCanvas(); drawMap(); }); fld.ro.observe(cv.parentElement); }
     window.addEventListener("orientationchange", () => setTimeout(() => { sizeCanvas(); fitMap(); drawMap(); }, 300));
@@ -1737,6 +1994,7 @@ function drawMap() {
   c.setTransform(MAP.dpr, 0, 0, MAP.dpr, 0, 0);
   c.fillStyle = dark ? "#0f0f20" : "#f7f8fb"; c.fillRect(0, 0, MAP.W, MAP.H);
   drawTiles(c);
+  drawForest(c);
   const path = (rings) => { c.beginPath(); rings.forEach((r) => { r.forEach(([x, y], i) => { i ? c.lineTo(sx_(x), sy_(y)) : c.moveTo(sx_(x), sy_(y)); }); c.closePath(); }); };
   c.lineJoin = "round";
   for (const role of ["neighbor", "main"]) {
@@ -1776,6 +2034,7 @@ function drawMap() {
   c.strokeStyle = txt; c.fillStyle = txt; c.lineWidth = 2; c.beginPath(); c.moveTo(12, MAP.H - 14); c.lineTo(12 + m * MAP.scale, MAP.H - 14); c.stroke();
   c.font = "12px system-ui,sans-serif"; c.textAlign = "left"; c.fillText(m >= 1 ? m + " m" : (m * 100) + " cm", 12, MAP.H - 20);
   c.textAlign = "center"; c.font = "bold 13px system-ui,sans-serif"; c.fillText("▲ Š", MAP.W - 22, 20);
+  forMaybeReload();
 }
 
 /* ---- vietiniai geodezijos punktai (Vilniaus_m_vietiniai_p.shp; stilius kaip QGIS Tmz_punktai.qml) ---- */
@@ -1818,7 +2077,7 @@ function drawLocalPoints(c) {
     c.strokeStyle = "#ff8a00"; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 10, 0, 6.2832); c.stroke();
   }
 }
-function hideLpPop() { MAP.lpSel = null; const el = $("field-lp-pop"); if (el) el.hidden = true; }
+function hideLpPop() { MAP.lpSel = null; FOR.sel = null; const el = $("field-lp-pop"); if (el) el.hidden = true; }
 function showLpPop(p) {
   const at = p.at || {}, col = lpCol(at), keys = LP_ORDER.filter((k) => at[k] != null && at[k] !== "").concat(Object.keys(at).filter((k) => !LP_ORDER.includes(k)));
   let dist = "";
@@ -1835,18 +2094,226 @@ function showLpPop(p) {
   $("field-lp-pop").hidden = false;
   lpBindEditor(p);
 }
+
+/* ------------------------------------------------------------------ MIŠKŲ RIBOS (VMT miškų kadastras iš OneDrive NAVAROTAI/Mishkai)
+   Kiekviename aplanke („VMT-MKD-… (Savivaldybė)“) – SHP (LKS-94): Misko_sklypai.shp arba Sklypas.shp. Telefonas, kaip ir su „Ribos“, pats
+   per Microsoft Graph pasiima reikiamo rajono sluoksnį (pirmą kartą – visą failą, vėliau – iš telefono kopijos), iškerpa sklypus apie
+   žemėlapio centrą ir piešia ribas. Kvartalo / sklypo Nr. ir kitos savybės skaitomos iš DBF (Range užklausos, tik reikalingi įrašai). */
+const FOR = { dir: "NAVAROTAI/Mishkai", keep: 2, idxDays: 120, rMin: 1200, rMax: 3000, maxFeat: 2500, items: [], center: null, rad: 0, loading: false, sel: null, msg: "", timer: 0, meta: {}, gen: 0 };
+const forOn = () => cfg.mapForest === true;
+const FOR_SKL = /^(misko_sklypai|sklypas)\.shp$/i;
+async function forIndex(force) {
+  let idx = await cacheGet("miskai_idx");
+  if (!force && idx && idx.v === 1 && Date.now() - idx.t < FOR.idxDays * 86400000 && (idx.layers || []).length) return idx;
+  const folders = []; let url = `${GRAPH}/me/drive/root:/${encPath(FOR.dir)}:/children?$select=name,folder&$top=200`;
+  while (url) {
+    const r = await graphFetch(url, { method: "GET" });
+    if (r.status === 404) throw new Error(`OneDrive nerastas aplankas ${FOR.dir}`);
+    if (!r.ok) throw httpErr(r, await r.text());
+    const j = await r.json(); for (const x of j.value || []) if (x.folder) folders.push(x.name);
+    url = j["@odata.nextLink"] || "";
+  }
+  const layers = []; const q = folders.slice(); let done = 0;
+  const work = async (name) => {
+    try {
+      const r = await graphFetch(`${GRAPH}/me/drive/root:/${encPath(FOR.dir + "/" + name)}:/children?$select=name,size,file&$top=200`, { method: "GET" });
+      if (!r.ok) throw httpErr(r, "");
+      const files = ((await r.json()).value || []).filter((x) => x.file).map((x) => x.name);
+      const shp = files.find((n) => FOR_SKL.test(n)); if (!shp) return;
+      const base = shp.replace(/\.shp$/i, ""), shx = files.find((n) => n.toLowerCase() === base.toLowerCase() + ".shx"), dbf = files.find((n) => n.toLowerCase() === base.toLowerCase() + ".dbf");
+      if (!shx) return;
+      const it = await ribosItem(`${FOR.dir}/${name}/${shx}`); if (!it || !it.dl) return;
+      const dv = new DataView(await ribosRange(it, 0, 99));
+      const bb = [dv.getFloat64(36, true), dv.getFloat64(44, true), dv.getFloat64(52, true), dv.getFloat64(60, true)];
+      if (bb.every(isFinite) && bb[2] > bb[0]) layers.push({ name, shp, shx, dbf: dbf || "", bbox: bb, date: (name.match(/(\d{4}-\d{2}-\d{2})/) || [, ""])[1], muni: (name.match(/\(([^)]+)\)/) || [, name])[1] });
+    } catch (e) { log("Miškai " + name + ": " + e.message); }
+    done++; FOR.msg = `Tikrinami miškų sluoksniai (${done}/${folders.length}) – tik pirmą kartą…`; updateLegend();
+  };
+  await Promise.all(Array.from({ length: 4 }, async () => { while (q.length) await work(q.shift()); }));
+  layers.sort((a, b) => (a.date < b.date ? 1 : -1));   // naujesni pirmi
+  idx = { v: 1, t: Date.now(), layers }; await cachePut("miskai_idx", idx); return idx;
+}
+async function forLayerData(L) {
+  const key = "m:" + L.name, rel = `${FOR.dir}/${L.name}/${L.shp}`;
+  const shp = await ribosItem(rel); if (!shp) throw new Error(`Nerastas ${L.name}/${L.shp}`);
+  let c = null; try { c = await RDB.get(key); } catch (_) { /* */ }
+  if (c && c.etag === shp.etag && c.shp && c.shx) { c.t = Date.now(); try { await RDB.put(key, c); } catch (_) { /* */ } return { shp: c.shp, shx: c.shx }; }
+  const shx = await ribosItem(`${FOR.dir}/${L.name}/${L.shx}`);
+  const prog = (m) => { FOR.msg = m; updateLegend(); };
+  const shpBuf = await ribosDownload(shp, L.muni, prog), shxBuf = shx ? await ribosDownload(shx, L.muni, prog) : null;
+  try {
+    await RDB.put(key, { etag: shp.etag, shp: shpBuf, shx: shxBuf, t: Date.now() });
+    const lru = (await RDB.get("mlru")) || []; const nl = [L.name].concat(lru.filter((x) => x !== L.name));
+    for (const old of nl.slice(FOR.keep)) { try { await RDB.del("m:" + old); } catch (_) { /* */ } }
+    await RDB.put("mlru", nl.slice(0, FOR.keep));
+  } catch (e) { log("Miškų kopijos išsaugoti nepavyko: " + e.message); }
+  return { shp: shpBuf, shx: shxBuf };
+}
+function forWgs(rg) { return rg.map((r) => r.map(([x, y]) => { const [la, lo] = lks94ToWgs(x, y); return toM(lo, la); })); }
+async function forLoad(force) {
+  if (!forOn() || !fld.mapOpen || FOR.loading) return;
+  if (!cfgReady() || !Auth.signedIn() || !navigator.onLine) { FOR.msg = !navigator.onLine ? "Miškai: nėra ryšio." : "Miškai: reikia prisijungti (Nustatymai)."; updateLegend(); return; }
+  const gen = ++FOR.gen; FOR.loading = true;
+  const lon = MAP.lon0 + MAP.cx / MAP.kx, lat = MAP.lat0 + MAP.cy / MAP.ky, [E, N] = wgsToLks94(lat, lon);
+  const half = Math.hypot(MAP.W, MAP.H) / MAP.scale / 2, R = Math.max(FOR.rMin, Math.min(FOR.rMax, half * 1.15));
+  const cx0 = MAP.cx, cy0 = MAP.cy;
+  try {
+    FOR.msg = "Miškai: ieškoma…"; updateLegend();
+    let idx = await forIndex(false);
+    const cover = (ix) => ix.layers.filter((l) => E + R >= l.bbox[0] && E - R <= l.bbox[2] && N + R >= l.bbox[1] && N - R <= l.bbox[3]);
+    let cands = cover(idx);
+    if (!cands.length && Date.now() - idx.t > 3600000) { idx = await forIndex(true); cands = cover(idx); }   // gal įdėtas naujas rajonas
+    const items = [], seen = new Set();
+    for (const L of cands) {
+      const d = await forLayerData(L); FOR.msg = `Miškai: skaitomas „${L.muni}“…`; updateLegend();
+      const dv = new DataView(d.shp), offs = ribosOffsets(d.shp, d.shx);
+      for (let i = 0; i < offs.length; i++) {
+        const bb = ribosRecBBox(dv, offs[i]); if (!bb || bb[2] < E - R || bb[0] > E + R || bb[3] < N - R || bb[1] > N + R) continue;
+        const key = bb.map((v) => Math.round(v)).join(","); if (seen.has(key)) continue; seen.add(key);   // senesnė to paties rajono versija nededama dukart
+        const rg = ribosRings(dv, offs[i]); if (!rg) continue;
+        const rings = forWgs(rg); let a = Infinity, b = Infinity, c = -Infinity, e = -Infinity;
+        for (const r of rings) for (const [x, y] of r) { if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > e) e = y; }
+        items.push({ L, i, rings, bb: [a, b, c, e], c: [(a + c) / 2, (b + e) / 2], at: null, lbl: "" });
+      }
+    }
+    if (gen !== FOR.gen) return;
+    items.sort((p, q) => Math.hypot(p.c[0] - cx0, p.c[1] - cy0) - Math.hypot(q.c[0] - cx0, q.c[1] - cy0));
+    FOR.items = items.slice(0, FOR.maxFeat); FOR.center = [cx0, cy0]; FOR.rad = R; FOR.sel = null;
+    FOR.msg = FOR.items.length ? `Miško sklypai (${FOR.items.length}): ${[...new Set(FOR.items.map((x) => x.L.muni))].join(", ")}.` : (cands.length ? "Miško sklypų šioje vietoje nerasta." : "Miškų sluoksniuose (OneDrive Mishkai) ši vieta nepatenka.");
+    updateLegend(); scheduleDraw();
+    forLoadLabels(gen);
+  } catch (e) { log("Miškai: " + e.message); FOR.msg = "Miškai: " + e.message; updateLegend(); }
+  finally { FOR.loading = false; }
+}
+/* DBF: antraštė ir įrašai (Range); gretimi įrašai sujungiami į vieną užklausą */
+async function forDbfMeta(L) {
+  if (FOR.meta[L.name]) return FOR.meta[L.name];
+  if (!L.dbf) throw new Error("nėra DBF");
+  const it = await ribosItem(`${FOR.dir}/${L.name}/${L.dbf}`); if (!it) throw new Error("nėra DBF");
+  let h = await ribosRange(it, 0, 4095), dv = new DataView(h);
+  const hlen = dv.getUint16(8, true), rlen = dv.getUint16(10, true), nrec = dv.getUint32(4, true);
+  if (hlen > 4096) { h = await ribosRange(it, 0, hlen - 1); }
+  const u8 = new Uint8Array(h), fields = []; let pos = 1;
+  for (let p = 32; p < hlen - 1 && u8[p] !== 0x0D; p += 32) { let nm = ""; for (let k = 0; k < 11 && u8[p + k]; k++) nm += String.fromCharCode(u8[p + k]); const ln = u8[p + 16]; fields.push({ nm: nm.trim(), off: pos, ln }); pos += ln; }
+  const up = (s) => s.toUpperCase();
+  const m = { hlen, rlen, nrec, fields, kv: fields.find((f) => up(f.nm) === "KV_NR"), sk: fields.find((f) => up(f.nm) === "SKL_NR") };
+  FOR.meta[L.name] = m; return m;
+}
+let _forDec = null;
+function forDecode(b) { try { _forDec = _forDec || new TextDecoder("windows-1257"); return _forDec.decode(b).replace(/\0/g, "").trim(); } catch (_) { return String.fromCharCode(...b).trim(); } }
+function forRec(m, b) {
+  const at = {}; for (const f of m.fields) at[f.nm] = forDecode(b.subarray(f.off, f.off + f.ln));
+  return at;
+}
+function forLbl(m, at) {
+  const g = (f) => (f && at[f.nm] != null ? String(at[f.nm]).replace(/^0+(?=\d)/, "") : "");
+  const kv = g(m.kv), sk = g(m.sk); return kv && sk ? `${kv}/${sk}` : (kv || sk || "");
+}
+async function forAttrs(L, idxs) {
+  const m = await forDbfMeta(L), it = await ribosItem(`${FOR.dir}/${L.name}/${L.dbf}`), out = {};
+  const ids = [...new Set(idxs)].filter((i) => i >= 0 && i < m.nrec).sort((a, b) => a - b), runs = [];
+  for (const i of ids) { const r = runs[runs.length - 1]; if (r && i - r.e <= 40 && r.e - r.s < 300) r.e = i; else runs.push({ s: i, e: i }); }
+  let k = 0;
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (k < runs.length) {
+      const r = runs[k++];
+      try {
+        const buf = new Uint8Array(await ribosRange(it, m.hlen + r.s * m.rlen, m.hlen + (r.e + 1) * m.rlen - 1));
+        for (const i of ids) if (i >= r.s && i <= r.e) { const b = buf.subarray((i - r.s) * m.rlen, (i - r.s + 1) * m.rlen); if (b.length >= m.rlen) out[i] = forRec(m, b); }
+      } catch (e) { log("Miškų DBF: " + e.message); }
+    }
+  }));
+  return out;
+}
+async function forLoadLabels(gen) {
+  try {
+    const byL = new Map();
+    for (const it of FOR.items.slice(0, 700)) { if (!byL.has(it.L)) byL.set(it.L, []); byL.get(it.L).push(it); }
+    for (const [L, arr] of byL) {
+      if (gen !== FOR.gen) return;
+      const m = await forDbfMeta(L); const at = await forAttrs(L, arr.map((x) => x.i));
+      for (const it of arr) { const a = at[it.i]; if (a) { it.at = a; it.lbl = forLbl(m, a); } }
+      scheduleDraw();
+    }
+  } catch (e) { log("Miškų užrašai: " + e.message); }
+}
+function forMaybeReload() {
+  if (!forOn() || FOR.loading || !fld.mapOpen) return;
+  if (FOR.timer) return;
+  FOR.timer = setTimeout(() => {
+    FOR.timer = 0;
+    if (!forOn() || FOR.loading || !fld.mapOpen) return;
+    const half = Math.hypot(MAP.W, MAP.H) / MAP.scale / 2;
+    const far = !FOR.center || Math.hypot(MAP.cx - FOR.center[0], MAP.cy - FOR.center[1]) > FOR.rad * 0.45 || (half > FOR.rad * 0.9 && FOR.rad < FOR.rMax);
+    if (far && !MAP.ptrs.size) forLoad(false);
+  }, 700);
+}
+function forReset() { FOR.gen++; FOR.items = []; FOR.center = null; FOR.rad = 0; FOR.sel = null; FOR.msg = ""; FOR.meta = {}; if (FOR.timer) { clearTimeout(FOR.timer); FOR.timer = 0; } }
+function drawForest(c) {
+  if (!forOn() || !FOR.items.length) return;
+  const dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const wl = MAP.cx - MAP.W / 2 / MAP.scale, wr = MAP.cx + MAP.W / 2 / MAP.scale, wb = MAP.cy - MAP.H / 2 / MAP.scale, wt = MAP.cy + MAP.H / 2 / MAP.scale;
+  c.lineJoin = "round";
+  const vis = FOR.items.filter((it) => it.bb[2] >= wl && it.bb[0] <= wr && it.bb[3] >= wb && it.bb[1] <= wt);
+  c.fillStyle = dark ? "rgba(90,200,110,.16)" : "rgba(34,139,60,.14)"; c.strokeStyle = dark ? "#6fd07f" : "#1f7a35"; c.lineWidth = 1.3;
+  for (const it of vis) {
+    c.beginPath(); it.rings.forEach((r) => { r.forEach(([x, y], i) => { i ? c.lineTo(sx_(x), sy_(y)) : c.moveTo(sx_(x), sy_(y)); }); c.closePath(); });
+    c.fill("evenodd"); c.stroke();
+  }
+  if (FOR.sel && vis.includes(FOR.sel)) {
+    c.beginPath(); FOR.sel.rings.forEach((r) => { r.forEach(([x, y], i) => { i ? c.lineTo(sx_(x), sy_(y)) : c.moveTo(sx_(x), sy_(y)); }); c.closePath(); });
+    c.strokeStyle = "#ff8a00"; c.lineWidth = 3; c.stroke();
+  }
+  if (MAP.scale > 0.3) {
+    c.font = "11px system-ui,sans-serif"; c.textAlign = "center"; c.lineWidth = 3; c.strokeStyle = "rgba(255,255,255,.85)"; c.fillStyle = dark ? "#9ee6aa" : "#14602a";
+    for (const it of vis) {
+      if (!it.lbl) continue;
+      const w = (it.bb[2] - it.bb[0]) * MAP.scale; if (w < 34) continue;
+      const x = sx_(it.c[0]), y = sy_(it.c[1]); c.strokeText(it.lbl, x, y + 4); c.fillText(it.lbl, x, y + 4);
+    }
+  }
+}
+function forHit(sx, sy) {
+  const wx = MAP.cx + (sx - MAP.W / 2) / MAP.scale, wy = MAP.cy - (sy - MAP.H / 2) / MAP.scale;
+  let best = null, ba = Infinity;
+  for (const it of FOR.items) {
+    if (wx < it.bb[0] || wx > it.bb[2] || wy < it.bb[1] || wy > it.bb[3]) continue;
+    if (!ribosInside(wx, wy, it.rings)) continue;
+    const a = (it.bb[2] - it.bb[0]) * (it.bb[3] - it.bb[1]); if (a < ba) { ba = a; best = it; }
+  }
+  return best;
+}
+async function showForPop(it) {
+  const pop = $("field-lp-pop"); pop.hidden = false;
+  $("field-lp-body").innerHTML = `<div><b>🌲 Miško sklypas</b> <span class="muted small">kraunama…</span></div>`;
+  try {
+    if (!it.at) { const m = await forDbfMeta(it.L), at = await forAttrs(it.L, [it.i]); it.at = at[it.i] || {}; it.lbl = forLbl(m, it.at); }
+  } catch (e) { it.at = it.at || {}; log("Miško savybės: " + e.message); }
+  if (FOR.sel !== it) return;
+  const at = it.at || {}, hide = /^shape_/i;
+  const NM = { kv_nr: "Kvartalas", skl_nr: "Sklypas", murp_kod: "Urėdijos kodas", mu_kod: "Urėdijos kodas", gir_kod: "Girininkijos kodas", skl_geo: "Sklypo geokodas", zkg: "Žemių kategorijos grupė", vmr: "Vyraujanti medžių rūšis", amz: "Amžius, m.", h: "Aukštis, m" };
+  const ZKG = { 0: "redaguojami sklypai", 1: "miško žemė", 2: "ne miško žemė", 3: "žemė, apauganti mišku" };
+  const fv = (k, v) => { v = String(v).trim(); if (/^-?\d+\.\d+$/.test(v)) v = String(Number(v)).replace(".", ","); if (k.toLowerCase() === "zkg" && ZKG[v] != null) v += " – " + ZKG[v]; return v; };
+  const ord = (k) => { const l = k.toLowerCase(); return l === "kv_nr" ? 0 : l === "skl_nr" ? 1 : 2; };
+  const rows = Object.keys(at).filter((k) => !hide.test(k) && String(at[k]).trim() !== "").sort((a, b) => ord(a) - ord(b)).map((k) => `<tr><td>${esc(NM[k.toLowerCase()] || k)}</td><td>${esc(fv(k, at[k]))}</td></tr>`).join("");
+  const sa = Object.keys(at).find((k) => /^shape_area$/i.test(k)); let ha = "";
+  const area = sa && isFinite(Number(at[sa])) ? Number(at[sa]) : 0; if (area > 0) ha = (area / 10000).toFixed(2).replace(".", ",") + " ha";
+  $("field-lp-body").innerHTML = `<div><b>🌲 ${esc(it.lbl ? "kv./sklypas " + it.lbl : "Miško sklypas")}</b>${ha ? " · " + esc(ha) : ""}<span class="muted small"> · ${esc(it.L.muni)}${it.L.date ? " " + esc(it.L.date) : ""}</span></div>` +
+    (rows ? `<table>${rows}</table>` : '<div class="muted small">Savybių (DBF) gauti nepavyko.</div>');
+}
+
 function fieldTap(sx, sy) {
-  if (!MAP.lp.length || !lpOn()) { hideLpPop(); return; }
   let best = null, bd = 30;
-  for (const p of MAP.lp) { const d = Math.hypot(sx_(p.xy[0]) - sx, sy_(p.xy[1]) - sy); if (d < bd) { bd = d; best = p; } }
-  if (!best) { if (MAP.lpSel) { hideLpPop(); scheduleDraw(); } return; }
-  MAP.lpSel = best; showLpPop(best); scheduleDraw();
+  if (MAP.lp.length && lpOn()) for (const p of MAP.lp) { const d = Math.hypot(sx_(p.xy[0]) - sx, sy_(p.xy[1]) - sy); if (d < bd) { bd = d; best = p; } }
+  if (best) { FOR.sel = null; MAP.lpSel = best; showLpPop(best); scheduleDraw(); return; }
+  if (forOn() && FOR.items.length) { const it = forHit(sx, sy); if (it) { MAP.lpSel = null; FOR.sel = it; showForPop(it); scheduleDraw(); return; } }
+  const had = MAP.lpSel || FOR.sel; FOR.sel = null; hideLpPop(); if (had) scheduleDraw();
 }
 
 /* ---- vietinių punktų duomenys iš OneDrive (telefonas skaito SHP/DBF tiesiai per Microsoft Graph; kompiuterio nereikia) ---- */
 const LPD = { dir: "NAVAROTAI/Vietiniai punktai/Vilniaus m", base: "vilniaus_m_vietiniai_p", pts: null, meta: null, promise: null, maxAgeDays: 14 };
 function updateLegend() {
-  $("field-legend").textContent = (MAP.legendBase || "") + (MAP.lp.length ? ` Vietiniai punktai (${MAP.lp.length}): mėlyna – rastas, raudona – nerastas, geltona – pažeistas, violetinė – istorinis, balta – būklė nenurodyta; užrašas: PPAV, DATA m, (a) – yra abrisas. Palieskite punktą – savybės; 📌 – rodyti/slėpti.` : "");
+  $("field-legend").textContent = (MAP.legendBase || "") + (forOn() ? " 🌲 Žalia – miško sklypai (užrašas kvartalas/sklypas), palieskite sklypą – savybės. " + (FOR.msg || "") : "") + (MAP.lp.length ? ` Vietiniai punktai (${MAP.lp.length}): mėlyna – rastas, raudona – nerastas, geltona – pažeistas, violetinė – istorinis, balta – būklė nenurodyta; užrašas: PPAV, DATA m, (a) – yra abrisas. Palieskite punktą – savybės; 📌 – rodyti/slėpti.` : "");
 }
 function lks94ToWgs(E, N) {
   const a = 6378137.0, f = 1 / 298.257222101, e2 = f * (2 - f), ep2 = e2 / (1 - e2), k0 = 0.9998, E0 = 500000.0, lon0 = 24 * Math.PI / 180;
@@ -3398,7 +3865,7 @@ async function boot() {
   document.querySelectorAll("[data-go]").forEach((b) => {
     b.onclick = () => {
       const g = b.dataset.go;
-      if (g === "note") initNote(); if (g === "marker") initMarker(); if (g === "expense") initExpense(); if (g === "files") initFiles(); if (g === "contact") initContact(); if (g === "sms") initSms(); if (g === "invoice") initInvoice(); if (g === "field") initField(); if (g === "fm") initFm();
+      if (g === "note") initNote(); if (g === "marker") initMarker(); if (g === "expense") initExpense(); if (g === "files") initFiles(); if (g === "sync") initSync(); if (g === "contact") initContact(); if (g === "sms") initSms(); if (g === "invoice") initInvoice(); if (g === "field") initField(); if (g === "fm") initFm();
       show(g);
     };
   });
@@ -3410,7 +3877,7 @@ async function boot() {
   $("in-cam").onchange = onPhotoInput; $("in-gal").onchange = onPhotoInput;
   $("queue-send").onclick = async () => { await flush(); renderQueue(); };
   $("queue-clean").onclick = async () => { for (const it of await DB.all("queue")) if (it.state === "sent") await DB.del("queue", it.id); renderQueue(); updateBadge(); };
-  bindNote(); bindMarker(); bindExpense(); bindFiles(); bindContact(); bindSms(); bindInvoice(); bindField(); bindFm(); bindAR(); bindSettings();
+  bindNote(); bindMarker(); bindExpense(); bindFiles(); bindSync(); bindContact(); bindSms(); bindInvoice(); bindField(); bindFm(); bindAR(); bindSettings();
   window.addEventListener("online", () => { updateBadge(); flush(); });
   window.addEventListener("offline", updateBadge);
   window.addEventListener("popstate", () => {});
