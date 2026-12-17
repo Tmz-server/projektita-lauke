@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.22.1";
+const VERSION = "1.23.0";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -3939,7 +3939,7 @@ function bindFm() {
 }
 
 /* ------------------------------------------------------------------ kalendorius (kompiuteris → telefonas: _projektai/kalendorius.json) */
-const CAL = { data: null, mode: "week", cur: new Date(), prj: "", busy: false };
+const CAL = { data: null, mode: "week", cur: new Date(), prj: "", busy: false, pend: [] };
 const CAL_WD = ["Pr", "An", "Tr", "Kt", "Pn", "Št", "Sk"];
 const CAL_COL = { mark: "#1f8f5f", inv: "#d58a12", nzt: "#7a4fc4", meet: "#2f6fd0", gnss: "#17899a", task: "#c4503f", other: "#6b7a74" };
 function calParse(s) { const m = String(s).split(/[-T:]/).map(Number); return new Date(m[0], (m[1] || 1) - 1, m[2] || 1, m[3] || 0, m[4] || 0); }
@@ -3969,12 +3969,18 @@ async function calRefresh(silent) {
 async function initCal() {
   CAL.cur = new Date();
   if (!CAL.data) CAL.data = await cacheGet("calendar");
+  try { const lim = calISO(new Date(Date.now() - 7 * 86400000)); CAL.pend = ((await cacheGet("calendar_pend")) || []).filter((p) => String(p.start).slice(0, 10) >= lim); } catch (_) { CAL.pend = []; }
   renderCal();
   if (cfgReady() && Auth.signedIn()) { await calRefresh(true); renderCal(); }
 }
+function calAllEvents() {
+  const ev = (CAL.data && CAL.data.events) || [];
+  const have = new Set(ev.map((e) => e.title + "|" + e.start));
+  return ev.concat((CAL.pend || []).filter((p) => !have.has(p.title + "|" + p.start)));
+}
 function calEventsOn(day) {
   const a = day.getTime(), b = a + 86400000;
-  return ((CAL.data && CAL.data.events) || []).filter((e) => {
+  return calAllEvents().filter((e) => {
     if (CAL.prj && e.prj !== CAL.prj) return false;
     const s = calParse(e.start).getTime(); let en = calParse(e.end).getTime(); if (en <= s) en = s + 1;
     return s < b && en > a;
@@ -3995,7 +4001,7 @@ function renderCal() {
   const d = CAL.data;
   const sel = $("cal-prj");
   if (d) {
-    const prjs = [...new Set((d.events || []).map((e) => e.prj).filter(Boolean))].sort((a, b) => (parseInt(b.replace(/\D/g, "")) || 0) - (parseInt(a.replace(/\D/g, "")) || 0));
+    const prjs = [...new Set(calAllEvents().map((e) => e.prj).filter(Boolean))].sort((a, b) => (parseInt(b.replace(/\D/g, "")) || 0) - (parseInt(a.replace(/\D/g, "")) || 0));
     const want = ["", ...prjs]; const have = [...sel.options].map((o) => o.value);
     if (want.join("|") !== have.join("|")) { sel.innerHTML = want.map((v) => `<option value="${esc(v)}">${v ? esc(v) : "Visi PRJ"}</option>`).join(""); }
     sel.value = CAL.prj;
@@ -4172,6 +4178,71 @@ async function calCardRender(el, e, c) {
   calCardBadge(el, e);
 }
 
+/* ------------------------------------------------------------------ naujas įvykis telefone (kuriamas Google kalendoriuje „PROJEKTITA“) */
+function calGDate(s, allday, plusDay) {
+  const d = calParse(s); if (allday && plusDay) d.setDate(d.getDate() + 1);
+  const ymd = d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+  return allday ? ymd : ymd + "T" + String(d.getHours()).padStart(2, "0") + String(d.getMinutes()).padStart(2, "0") + "00";
+}
+function calNewDialog() {
+  const old = document.getElementById("cal-newdlg"); if (old) old.remove();
+  const prjs = [...new Set(calAllEvents().map((e) => e.prj).filter(Boolean))].sort((a, b) => (parseInt(b.replace(/\D/g, "")) || 0) - (parseInt(a.replace(/\D/g, "")) || 0));
+  const ov = document.createElement("div"); ov.id = "cal-newdlg";
+  ov.style.cssText = "position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center";
+  const day = calISO(calDay(CAL.cur));
+  ov.innerHTML = `<div class="card" style="width:100%;max-width:560px;max-height:92vh;overflow:auto;padding:14px;border-radius:18px 18px 0 0">
+    <h3 style="margin:0 0 8px">Naujas įvykis</h3>
+    <label class="small muted">Pavadinimas</label><input id="cn-t" type="text" placeholder="pvz. Susitikimas, pokalbis telefonu">
+    <label class="small muted">Projektas</label><select id="cn-prj"><option value="">—</option>${prjs.map((v) => `<option value="${esc(v)}"${v === CAL.prj ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
+    <input id="cn-prj2" type="text" placeholder="arba įrašykite PRJ numerį (pvz. PRJ520)" style="margin-top:6px">
+    <label class="small muted">Data</label><input id="cn-d" type="date" value="${day}">
+    <label class="small muted"><input id="cn-all" type="checkbox" style="width:auto"> visą dieną</label>
+    <div class="row" id="cn-times"><div style="flex:1"><label class="small muted">Nuo</label><input id="cn-s" type="time" value="09:00"></div><div style="flex:1"><label class="small muted">Iki</label><input id="cn-e" type="time" value="10:00"></div></div>
+    <label class="small muted">Vieta</label><input id="cn-loc" type="text" placeholder="adresas arba nuoroda (nebūtina)">
+    <label class="small muted">Aprašymas</label><textarea id="cn-desc" rows="2"></textarea>
+    <label class="small muted">Darbai (kiekvienas naujoje eilutėje; gali būti „darbas · kam“)</label><textarea id="cn-tasks" rows="3" placeholder="gauti pradinius duomenis&#10;išsiųsti dokumentą · Šarūnui"></textarea>
+    <div class="row" style="margin-top:10px"><button type="button" class="btn primary" id="cn-ok" style="flex:1">Sukurti kalendoriuje</button><button type="button" class="btn ghost" id="cn-x">Atšaukti</button></div>
+    <p class="muted small" style="margin:8px 0 0">Atsidarys Google Calendar su užpildytu įvykiu – ten paspauskite „Išsaugoti“. Darbai įrašomi į kortelę iškart.</p>
+  </div>`;
+  document.body.appendChild(ov);
+  const g = (i) => ov.querySelector("#" + i);
+  g("cn-all").onchange = () => { g("cn-times").style.display = g("cn-all").checked ? "none" : ""; };
+  g("cn-x").onclick = () => ov.remove();
+  ov.onclick = (ev) => { if (ev.target === ov) ov.remove(); };
+  g("cn-ok").onclick = async () => {
+    let title = g("cn-t").value.trim();
+    const prj = (g("cn-prj2").value.trim() || g("cn-prj").value).toUpperCase().replace(/\s+/g, "");
+    if (!title) { toast("Įrašykite pavadinimą", true); return; }
+    if (prj && !title.toUpperCase().startsWith(prj)) title = prj + " · " + title;
+    const dd = g("cn-d").value; if (!dd) { toast("Pasirinkite datą", true); return; }
+    const all = g("cn-all").checked;
+    const st = all ? dd : dd + "T" + (g("cn-s").value || "09:00");
+    let en = all ? dd : dd + "T" + (g("cn-e").value || "10:00");
+    if (!all && en <= st) { const d2 = calParse(st); d2.setHours(d2.getHours() + 1); en = calISO(d2) + "T" + calHM(d2); }
+    const loc = g("cn-loc").value.trim(), desc = g("cn-desc").value.trim();
+    const tasks = g("cn-tasks").value.split("\n").map((x) => x.trim()).filter(Boolean).map((x) => {
+      const m = x.split(/\s[·|]\s/); const t = (m[0] || "").trim(); const who = (m[1] || "").trim();
+      return { id: newId(), t, due: "", who, done: false, doneAt: "", at: localISO(), upd: localISO(), by: "telefonas" };
+    });
+    let details = desc;
+    if (tasks.length) details += (details ? "\n\n" : "") + "Darbai:\n" + tasks.map((t) => "☐ " + t.t + (t.who ? " → " + t.who : "")).join("\n");
+    const src = CAL.data && CAL.data.gcal ? "&src=" + encodeURIComponent(CAL.data.gcal) : "";
+    const dates = all ? calGDate(st, true, false) + "/" + calGDate(en, true, true) : calGDate(st, false) + "/" + calGDate(en, false);
+    const url = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent(title) + "&dates=" + dates +
+      "&ctz=Europe%2FVilnius" + (loc ? "&location=" + encodeURIComponent(loc) : "") + "&details=" + encodeURIComponent(details) + src;
+    window.open(url, "_blank");
+    ov.remove();
+    const ev = { title, prj, kind: "meet", start: st, end: en, allday: all, loc, desc: details, src: "Telefonas (laukia Google)", uid: "", pend: true };
+    CAL.pend = (CAL.pend || []).concat([ev]); await cachePut("calendar_pend", CAL.pend);
+    if (tasks.length) {
+      const key = calKey(ev); const c = cardBlank(ev, key); c.tasks = tasks; c.updated = localISO();
+      await cachePut("card:" + key, c); await cardSetDirty(key, true); cardSync(key);
+    }
+    CAL.cur = calParse(st); renderCal();
+    toast("Įvykis paruoštas – išsaugokite Google kalendoriuje");
+  };
+}
+
 function bindCal() {
   $("cal-prev").onclick = () => { CAL.cur.setDate(CAL.cur.getDate() - (CAL.mode === "week" ? 7 : 0)); renderCal(); };
   $("cal-next").onclick = () => { CAL.cur.setDate(CAL.cur.getDate() + (CAL.mode === "week" ? 7 : 0)); renderCal(); };
@@ -4179,7 +4250,7 @@ function bindCal() {
   $("cal-mode").onclick = () => { CAL.mode = CAL.mode === "week" ? "list" : "week"; renderCal(); };
   $("cal-prj").onchange = () => { CAL.prj = $("cal-prj").value; renderCal(); };
   $("cal-refresh").onclick = async () => { await calRefresh(false); renderCal(); };
-  $("cal-new").onclick = () => { window.open("https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent((CAL.prj ? CAL.prj + " · " : "PRJ") + ""), "_blank"); };
+  $("cal-new").onclick = () => calNewDialog();
 }
 
 async function boot() {
