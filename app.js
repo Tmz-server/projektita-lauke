@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.22.0";
+const VERSION = "1.22.1";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -4037,7 +4037,7 @@ function renderCal() {
 const CARD_DIR = "_kortele";
 const cardBusy = new Set();
 function calKey(e) {
-  const base = String(e.uid || e.title || "") + "|" + String(e.start || "");
+  const base = String(e.title || "") + "|" + String(e.start || "");
   let h = 5381; for (let i = 0; i < base.length; i++) h = ((h << 5) + h + base.charCodeAt(i)) >>> 0;
   return slugPy(e.title || "ivykis", 40).replace(/[^A-Za-z0-9_-]/g, "_") + "_" + h.toString(36);
 }
@@ -4139,8 +4139,9 @@ async function calCardRender(el, e, c) {
   const links = c.links || [];
   box.innerHTML = `
     <div class="cc-sec"><b>Darbai</b> <span class="muted">${tasks.length ? done + "/" + tasks.length : ""}</span></div>
-    ${tasks.map((t) => `<div class="cc-t${t.done ? " done" : ""}"><input type="checkbox" data-tg="${esc(t.id)}"${t.done ? " checked" : ""} aria-label="Atlikta"><span>${esc(t.t)}${t.due ? `<small>iki ${esc(t.due)}</small>` : ""}</span><button type="button" class="cc-x" data-td="${esc(t.id)}" aria-label="Pašalinti">×</button></div>`).join("") || `<div class="muted small">Darbų nėra.</div>`}
+    ${tasks.map((t) => `<div class="cc-t${t.done ? " done" : ""}"><input type="checkbox" data-tg="${esc(t.id)}"${t.done ? " checked" : ""} aria-label="Atlikta"><span>${esc(t.t)}${t.due || t.who ? `<small>${t.due ? "iki " + esc(t.due) : ""}${t.due && t.who ? " · " : ""}${t.who ? "→ " + esc(t.who) : ""}</small>` : ""}</span><button type="button" class="cc-x" data-td="${esc(t.id)}" aria-label="Pašalinti">×</button></div>`).join("") || `<div class="muted small">Darbų nėra.</div>`}
     <div class="cc-add"><input type="text" class="cc-in" data-nt placeholder="Nauja užduotis" aria-label="Nauja užduotis"><input type="date" class="cc-date" data-ntd aria-label="Terminas"><button type="button" class="btn primary small" data-nta>+</button></div>
+    <div class="cc-add"><input type="text" class="cc-in" data-ntw placeholder="Kam priskirta (nebūtina)" aria-label="Kam priskirta"></div>
     <div class="cc-sec"><b>Failai ir nuorodos</b></div>
     ${files.map((f) => `<div class="cc-f"><span>📎 ${esc(f.title || f.name)}<small>${esc(f.date)}</small></span>${f.rel ? `<button type="button" class="btn ghost small" data-fo="${esc(f.rel)}">Atidaryti</button>` : `<small class="muted">ne OneDrive</small>`}</div>`).join("")}
     ${links.map((l) => `<div class="cc-f"><span>🔗 <a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label || l.url)}</a></span></div>`).join("")}
@@ -4151,7 +4152,7 @@ async function calCardRender(el, e, c) {
     <div class="cc-add"><input type="text" class="cc-in" data-nc placeholder="Parašykite komentarą…" aria-label="Komentaras"><button type="button" class="btn primary small" data-nca>Rašyti</button></div>
     <div class="muted small cc-st">${dirty ? "Laukia ryšio…" : "Sinchronizuota"}</div>`;
   const q = (s) => box.querySelector(s);
-  const addTask = () => { const v = q("[data-nt]").value.trim(); if (!v) return; const d = q("[data-ntd]").value; calCardChange(el, e, (cc) => { cc.tasks.push({ id: newId(), t: v, due: d, done: false, at: localISO(), upd: localISO(), by: cfg.device }); }); };
+  const addTask = () => { const v = q("[data-nt]").value.trim(); if (!v) return; const d = q("[data-ntd]").value, who = q("[data-ntw]").value.trim(); calCardChange(el, e, (cc) => { cc.tasks.push({ id: newId(), t: v, due: d, who, done: false, at: localISO(), upd: localISO(), by: cfg.device }); }); };
   q("[data-nta]").onclick = addTask;
   q("[data-nt]").onkeydown = (ev) => { if (ev.key === "Enter") addTask(); };
   const addCom = () => { const v = q("[data-nc]").value.trim(); if (!v) return; calCardChange(el, e, (cc) => { cc.comments.push({ id: newId(), t: v, at: localISO().replace("T", " ").slice(0, 16), by: cfg.device }); }); };
