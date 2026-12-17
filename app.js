@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.18.0";
+const VERSION = "1.22.0";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -424,7 +424,7 @@ async function refreshBuildings(prj, silent) {
 }
 
 /* ------------------------------------------------------------------ UI pagrindas */
-const views = ["home", "note", "marker", "expense", "files", "sync", "contact", "sms", "invoice", "field", "fm", "queue", "settings"];
+const views = ["home", "note", "marker", "expense", "files", "sync", "contact", "sms", "invoice", "field", "fm", "cal", "queue", "settings"];
 const stack = [];
 function show(name, push = true) {
   views.forEach((v) => { $("v-" + v).hidden = v !== name; });
@@ -435,6 +435,7 @@ function show(name, push = true) {
   const cur = name;
   if (cur !== "field") { if (AR.on) closeAR(); stopFieldWatch(); fld.mapOpen = false; }
   if (cur === "queue") renderQueue();
+  if (cur === "cal") renderCal();
   if (cur === "settings") renderSettings();
   if (cur === "home") renderHome();
 }
@@ -507,9 +508,9 @@ async function renderPicker() {
   });
   for (const p of projects.slice(0, 80)) {
     const li = document.createElement("li");
-    li.innerHTML = `<div class="t">${pickerNav ? "🚗 " : ""}${esc(p.project_no)}${p.type ? " · " + esc(p.type) : ""}${p.completed ? " · užbaigtas" : ""}${pickerNav && !hasLoc(p) ? " · vieta nenustatyta" : ""}</div>` +
+    li.innerHTML = `<div class="t">${pickerNav ? "🚗 " : ""}${esc(p.project_no)}${p.type ? " · " + esc(p.type) : ""}${p.completed ? " · užbaigtas" : ""}${pickerNav && !hasLoc(p) ? " · vieta nenustatyta – bakstelėkite, kad nustatytumėte" : ""}</div>` +
       `<div class="s">${esc([p.client, p.place].filter(Boolean).join(" · "))}</div>`;
-    if (pickerNav && !hasLoc(p)) li.style.opacity = ".55";
+    if (pickerNav && !hasLoc(p)) li.style.opacity = ".8";
     li.onclick = () => closePicker(p.project_no);
     list.appendChild(li);
   }
@@ -520,11 +521,49 @@ async function renderPicker() {
   }
 }
 function hasLoc(p) { return p && typeof p.lat === "number" && typeof p.lon === "number"; }
+
+/* Projekto objekto vietos nustatymas telefone (kai kompiuteris objektai.shp taško nesukūrė, pvz. nerastas sklypas pagal kadastro Nr.).
+   Taškas: telefono GPS arba įklijuotos koordinatės (Google Maps). Į eilę patenka įrašas „object_point“ -> kompiuteris įrašo tašką į objektai.shp. */
+function getPosOnce() {
+  return new Promise((res, rej) => {
+    if (!("geolocation" in navigator)) return rej(new Error("Naršyklė nepalaiko vietos nustatymo"));
+    navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 0 }),
+      (e) => rej(new Error(e.message || "Padėtis negauta")), { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 });
+  });
+}
+function parseLatLon(s) {
+  const m = String(s || "").replace(/[;]/g, " ").match(/(-?\d{1,3}[.,]\d+)\D+?(-?\d{1,3}[.,]\d+)/);
+  if (!m) return null;
+  const lat = parseFloat(m[1].replace(",", ".")), lon = parseFloat(m[2].replace(",", "."));
+  return (lat > 53.8 && lat < 56.6 && lon > 20.8 && lon < 27) ? { lat, lon, acc: 0 } : null;
+}
+async function setProjectLocation(p) {
+  const prj = p.project_no;
+  let pos = null, src = "";
+  if (confirm(`${prj}: objekto vieta dar nenustatyta.\n\nOK – pažymėti objekto vietą ČIA (pagal telefono GPS).\nAtšaukti – įvesti koordinates ranka (platuma, ilguma – galima įklijuoti iš Google Maps).`)) {
+    try { toast("Gaunama padėtis…"); pos = await getPosOnce(); src = "gps"; }
+    catch (e) { toast("Padėtis negauta: " + e.message + ". Leiskite naršyklei naudoti vietą.", true); return; }
+  } else {
+    const s = prompt(`${prj}: įveskite koordinates (platuma, ilguma), pvz. 54.68916, 25.27976`, "");
+    if (s == null || !s.trim()) return;
+    pos = parseLatLon(s); src = "ranka";
+    if (!pos) { toast("Koordinatės neatpažintos arba ne Lietuvoje", true); return; }
+  }
+  const lat = +pos.lat.toFixed(7), lon = +pos.lon.toFixed(7);
+  await enqueue("object_point", { project_no: prj, lat, lon, accuracy: Math.round(pos.acc || 0), source: src },
+    [], `${prj}: objekto vieta ${lat.toFixed(5)}, ${lon.toFixed(5)} (${src})`);
+  try {   // iškart naudojama navigacijai, kol kompiuteris neįrašė taško į objektai.shp
+    const data = await cacheGet("projects");
+    const q = ((data && data.projects) || []).find((x) => x.project_no === prj);
+    if (q) { q.lat = lat; q.lon = lon; await cachePut("projects", data); }
+  } catch (_) { /* */ }
+  toast(`${prj}: objekto vieta išsaugota ir bus išsiųsta į kompiuterį`);
+}
 async function navigateToProject(prj) {
   const data = await cacheGet("projects");
   const p = ((data && data.projects) || []).find((x) => x.project_no === String(prj).toUpperCase());
   if (!p) { toast("Projekto nėra sąraše – atnaujinkite projektų sąrašą (Nustatymai).", true); return; }
-  if (!hasLoc(p)) { toast("Šio projekto vieta dar nenustatyta (nėra objektai.shp taško).", true); return; }
+  if (!hasLoc(p)) { await setProjectLocation(p); return; }
   window.location.href = `https://www.google.com/maps/dir/?api=1&destination=${p.lat.toFixed(7)},${p.lon.toFixed(7)}&travelmode=driving`;
 }
 function rememberProject(prj) {
@@ -714,7 +753,7 @@ function mkpGps() {
   if (!("geolocation" in navigator)) return toast("Naršyklė nepalaiko vietos nustatymo", true);
   let first = true; $("mk-gps").classList.add("on");
   mkp.watch = navigator.geolocation.watchPosition((p) => {
-    const en = wgsToLks94(p.coords.latitude, p.coords.longitude); mkp.pos = { en, acc: p.coords.accuracy || 5 };
+    const en = wgsToLks94(p.coords.latitude, p.coords.longitude); mkp.pos = { en, acc: p.coords.accuracy || 5, lat: p.coords.latitude, lon: p.coords.longitude, t: Date.now() };
     if (first) { first = false; mkp.cx = en[0]; mkp.cy = en[1]; if (mkp.k < 1.5) mkp.k = 3; }
     mkpRender();
   }, (e) => { mkpStopGps(); toast("Vietos klaida: " + e.message, true); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
@@ -749,13 +788,53 @@ async function loadMarkerProject(prj) {
   marker.data = await cacheGet("points:" + prj); renderMarker();
   if (cfgReady() && Auth.signedIn() && navigator.onLine) { const j = await refreshPoints(prj, true); if (j) { marker.data = j; renderMarker(); } }
 }
-function shootPoint(nr, kodas) {
+// Dabartinė vieta nuotraukai (WGS84). Naudoja jau veikiantį GPS sekimą plane arba paprašo vienkartinės vietos.
+function getShotPos() {
+  if (mkp.pos && mkp.pos.lat != null && Date.now() - mkp.pos.t < 15000) return Promise.resolve({ lat: mkp.pos.lat, lon: mkp.pos.lon, acc: mkp.pos.acc });
+  if (!("geolocation" in navigator)) return Promise.resolve(null);
+  return new Promise((res) => {
+    let done = false; const fin = (v) => { if (!done) { done = true; res(v); } };
+    setTimeout(() => fin(null), 7000);
+    try { navigator.geolocation.getCurrentPosition((p) => fin({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 0 }), () => fin(null), { enableHighAccuracy: true, maximumAge: 20000, timeout: 6000 }); } catch (_) { fin(null); }
+  });
+}
+// Atstumai nuo telefono vietos iki pasirinkto ir artimiausio taško (m), jei taškų koordinatės LKS-94.
+function geoCheckPoint(pos, nr) {
+  const pts = ((marker.data && marker.data.points) || []).filter(mkHasXY);
+  if (!pos || !pts.length) return null;
+  const mx = pts.reduce((s, p) => s + p.x, 0) / pts.length, my = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+  const swap = mx > 3e6 && my < 1e6, e0 = swap ? my : mx, n0 = swap ? mx : my;
+  if (!(e0 > 100000 && e0 < 900000 && n0 > 5500000 && n0 < 6500000)) return null;
+  const en = wgsToLks94(pos.lat, pos.lon);
+  let near = null, chosen = null;
+  for (const p of pts) {
+    const q = swap ? [p.y, p.x] : [p.x, p.y], d = Math.hypot(q[0] - en[0], q[1] - en[1]);
+    if (!near || d < near.d) near = { p, d };
+    if (String(p.nr) === String(nr)) chosen = { p, d };
+  }
+  return { near, chosen };
+}
+async function shootPoint(nr, kodas) {
   if (!marker.project) return toast("Pasirinkite projektą", true);
+  const posP = getShotPos();
   takePhotos(async (arr) => {
-    for (const a of arr) {
-      await enqueue("marker_photo", { project_no: marker.project, point_name: String(nr), code: kodas, taken: todayISO() }, [{ blob: a.blob }], `${marker.project}: taškas ${nr}${kodas ? " (" + kodas + ")" : ""}`);
+    let pos = await posP; if (!pos) pos = await getShotPos();
+    const g = geoCheckPoint(pos, nr);
+    if (g && g.near && g.chosen && String(g.near.p.nr) !== String(nr) && g.chosen.d - g.near.d > 3 && (pos.acc || 0) <= 30) {
+      if (confirm(`GPS rodo, kad esate arčiau taško ${g.near.p.nr} (${g.near.d.toFixed(1)} m) nei ${nr} (${g.chosen.d.toFixed(1)} m).\n\nPriskirti nuotrauką taškui ${g.near.p.nr}?\n(Atšaukti – paliks ${nr}.)`)) { nr = g.near.p.nr; kodas = g.near.p.kodas || ""; }
     }
-    toast(`Taško ${nr} nuotrauka įrašyta į eilę`); renderMarker();
+    const geo = {};
+    if (pos) {
+      geo.lat = +pos.lat.toFixed(7); geo.lon = +pos.lon.toFixed(7); geo.acc = Math.round(pos.acc || 0);
+      const g2 = geoCheckPoint(pos, nr);
+      if (g2 && g2.chosen) geo.dist_m = +g2.chosen.d.toFixed(1);
+      if (g2 && g2.near) { geo.nearest_nr = String(g2.near.p.nr); geo.nearest_m = +g2.near.d.toFixed(1); }
+    }
+    for (const a of arr) {
+      await enqueue("marker_photo", Object.assign({ project_no: marker.project, point_name: String(nr), code: kodas, taken: todayISO() }, geo), [{ blob: a.blob }], `${marker.project}: taškas ${nr}${kodas ? " (" + kodas + ")" : ""}`);
+    }
+    toast(`Taško ${nr} nuotrauka įrašyta į eilę` + (geo.dist_m != null ? ` · ${geo.dist_m.toFixed(0)} m nuo taško` : pos ? " · vieta išsaugota" : " · be vietos"));
+    renderMarker();
   }, { camera: true });
 }
 function bindMarker() {
@@ -3859,13 +3938,256 @@ function bindFm() {
   };
 }
 
+/* ------------------------------------------------------------------ kalendorius (kompiuteris → telefonas: _projektai/kalendorius.json) */
+const CAL = { data: null, mode: "week", cur: new Date(), prj: "", busy: false };
+const CAL_WD = ["Pr", "An", "Tr", "Kt", "Pn", "Št", "Sk"];
+const CAL_COL = { mark: "#1f8f5f", inv: "#d58a12", nzt: "#7a4fc4", meet: "#2f6fd0", gnss: "#17899a", task: "#c4503f", other: "#6b7a74" };
+function calParse(s) { const m = String(s).split(/[-T:]/).map(Number); return new Date(m[0], (m[1] || 1) - 1, m[2] || 1, m[3] || 0, m[4] || 0); }
+function calDay(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function calISO(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function calHM(d) { return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function calWeekStart(d) { const x = calDay(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function calLinkify(t) {
+  return esc(t).replace(/(https?:\/\/[^\s<]+)/g, (u) => {
+    let host = u; try { host = new URL(u.replace(/&amp;/g, "&")).host; } catch (e) {}
+    return `<a href="${u}" target="_blank" rel="noopener">${host}/…</a>`;
+  });
+}
+async function calRefresh(silent) {
+  if (CAL.busy) return;
+  CAL.busy = true;
+  try {
+    const j = await graphGetJson(`${inboxPath()}/_projektai/kalendorius.json`);
+    if (!j) { if (!silent) toast("Kompiuteris dar nepaskelbė kalendoriaus (atidarykite „Kalendorius“ PROJEKTITA programoje).", true); return; }
+    CAL.data = j; await cachePut("calendar", j); log(`Kalendorius atnaujintas (${(j.events || []).length})`);
+    if (!silent) toast("Kalendorius atnaujintas");
+  } catch (e) {
+    log("Kalendorius: " + e.message);
+    if (!silent) toast(e.authRequired ? "Pirmiausia prisijunkite (Nustatymai)" : "Nepavyko atnaujinti: " + e.message, true);
+  } finally { CAL.busy = false; }
+}
+async function initCal() {
+  CAL.cur = new Date();
+  if (!CAL.data) CAL.data = await cacheGet("calendar");
+  renderCal();
+  if (cfgReady() && Auth.signedIn()) { await calRefresh(true); renderCal(); }
+}
+function calEventsOn(day) {
+  const a = day.getTime(), b = a + 86400000;
+  return ((CAL.data && CAL.data.events) || []).filter((e) => {
+    if (CAL.prj && e.prj !== CAL.prj) return false;
+    const s = calParse(e.start).getTime(); let en = calParse(e.end).getTime(); if (en <= s) en = s + 1;
+    return s < b && en > a;
+  }).sort((x, y) => (y.allday ? 1 : 0) - (x.allday ? 1 : 0) || calParse(x.start) - calParse(y.start));
+}
+function calEvHtml(e, i) {
+  const s = calParse(e.start), en = calParse(e.end);
+  const when = e.allday ? "visą dieną" : `${calHM(s)}–${calHM(en)}`;
+  const nav = e.loc ? `<button type="button" class="btn ghost small" data-calnav="${i}">🚗 Naviguoti</button>` : "";
+  return `<div class="cal-ev" data-cal="${i}" style="--c:${CAL_COL[e.kind] || CAL_COL.other}">
+    <div class="t">${esc(e.title)}<span class="cc-badge"></span></div>
+    <div class="s">${when}${e.loc ? " · " + esc(e.loc) : ""}</div>
+    <div class="d">${e.desc ? calLinkify(e.desc) : "<span class=muted>Aprašymo nėra.</span>"}</div>
+    <div class="acts">${nav}</div><div class="cal-card"></div></div>`;
+}
+function renderCal() {
+  const body = $("cal-body"); if (!body) return;
+  const d = CAL.data;
+  const sel = $("cal-prj");
+  if (d) {
+    const prjs = [...new Set((d.events || []).map((e) => e.prj).filter(Boolean))].sort((a, b) => (parseInt(b.replace(/\D/g, "")) || 0) - (parseInt(a.replace(/\D/g, "")) || 0));
+    const want = ["", ...prjs]; const have = [...sel.options].map((o) => o.value);
+    if (want.join("|") !== have.join("|")) { sel.innerHTML = want.map((v) => `<option value="${esc(v)}">${v ? esc(v) : "Visi PRJ"}</option>`).join(""); }
+    sel.value = CAL.prj;
+  }
+  $("cal-mode").textContent = CAL.mode === "week" ? "Sąrašas" : "Savaitė";
+  if (!d) { $("cal-title").textContent = ""; body.innerHTML = `<p class="muted">Kalendoriaus dar nėra. Prisijunkite (Nustatymai) ir paspauskite ⟳. Kompiuteryje turi būti paleista PROJEKTITA.</p>`; return; }
+  $("cal-title").textContent = "Atnaujinta kompiuteryje: " + (d.updated || "—");
+  const today = calDay(new Date()), shown = [];
+  let days = [];
+  if (CAL.mode === "week") { const ws = calWeekStart(CAL.cur); for (let i = 0; i < 7; i++) { const x = new Date(ws); x.setDate(ws.getDate() + i); days.push(x); } }
+  else { for (let i = 0; i < 45; i++) { const x = new Date(today); x.setDate(today.getDate() + i); days.push(x); } }
+  let html = "";
+  for (const day of days) {
+    const evs = calEventsOn(day);
+    if (CAL.mode === "list" && !evs.length) continue;
+    const isT = day.getTime() === today.getTime();
+    html += `<div class="cal-day${isT ? " today" : ""}">${CAL_WD[(day.getDay() + 6) % 7]} ${day.getDate()} <small>${calISO(day)}${isT ? " · šiandien" : ""}</small></div>`;
+    if (!evs.length) html += `<div class="cal-empty">—</div>`;
+    for (const e of evs) { shown.push(e); html += calEvHtml(e, shown.length - 1); }
+  }
+  if (CAL.mode === "list" && !shown.length) html = `<p class="muted">Artimiausių 45 dienų įvykių nėra${CAL.prj ? " (" + esc(CAL.prj) + ")" : ""}.</p>`;
+  body.innerHTML = html;
+  body.querySelectorAll(".cal-ev").forEach((el) => {
+    const e = shown[+el.dataset.cal];
+    el.onclick = (ev) => {
+      if (ev.target.closest("a,button,.cal-card")) return;
+      el.classList.toggle("open");
+      if (el.classList.contains("open")) calCardOpen(el, e);
+    };
+    calCardBadge(el, e);
+  });
+  body.querySelectorAll("[data-calnav]").forEach((b) => { b.onclick = () => { const e = shown[+b.dataset.calnav]; window.open("https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(e.loc), "_blank"); }; });
+  if (CAL.mode === "week") { const ws = calWeekStart(CAL.cur), we = new Date(ws); we.setDate(ws.getDate() + 6); $("cal-title").textContent = `${calISO(ws)} – ${calISO(we)} · atnaujinta kompiuteryje: ${d.updated || "—"}`; }
+}
+
+/* ------------------------------------------------------------------ kalendoriaus kortelė: darbai, komentarai, nuorodos, priskirti failai
+   Duomenys: OneDrive/<inbox>/_kortele/<raktas>.json (telefonas rašo tiesiai, kompiuteris skaito). Veikia ir išjungus kompiuterį.
+   Schema turi lauką "audio": [] – garso įrašams ateityje (failas į _kortele/audio, įrašas čia). */
+const CARD_DIR = "_kortele";
+const cardBusy = new Set();
+function calKey(e) {
+  const base = String(e.uid || e.title || "") + "|" + String(e.start || "");
+  let h = 5381; for (let i = 0; i < base.length; i++) h = ((h << 5) + h + base.charCodeAt(i)) >>> 0;
+  return slugPy(e.title || "ivykis", 40).replace(/[^A-Za-z0-9_-]/g, "_") + "_" + h.toString(36);
+}
+function cardBlank(e, key) { return { version: 1, key, uid: e.uid || "", title: e.title || "", prj: e.prj || "", start: e.start || "", tasks: [], comments: [], links: [], audio: [], updated: "" }; }
+function cardMergeList(a, b) {
+  const m = new Map();
+  for (const x of [...(a || []), ...(b || [])]) {
+    const o = m.get(x.id);
+    if (!o || String(x.upd || x.at || "") > String(o.upd || o.at || "")) m.set(x.id, x);
+  }
+  return [...m.values()];
+}
+function cardMerge(a, b) {
+  if (!b) return a;
+  const r = Object.assign({}, b, a);
+  for (const k of ["tasks", "comments", "links", "audio"]) r[k] = cardMergeList(a[k], b[k]);
+  r.updated = String(a.updated || "") > String(b.updated || "") ? a.updated : b.updated;
+  return r;
+}
+const cardHasData = (c) => !!(c && ((c.tasks || []).length || (c.comments || []).length || (c.links || []).length || (c.audio || []).length));
+async function cardDirtyList() { return (await cacheGet("card_dirty")) || []; }
+async function cardSetDirty(key, on) { const l = new Set(await cardDirtyList()); if (on) l.add(key); else l.delete(key); await cachePut("card_dirty", [...l]); }
+async function cardSync(key) {
+  if (cardBusy.has(key) || !navigator.onLine || !cfgReady() || !Auth.signedIn()) return null;
+  cardBusy.add(key);
+  try {
+    const local = await cacheGet("card:" + key); if (!local) return null;
+    const rel = `${inboxPath()}/${CARD_DIR}/${key}.json`;
+    const remote = await graphGetJson(rel);
+    const merged = cardMerge(local, remote);
+    const dirty = (await cardDirtyList()).includes(key);
+    if (dirty || (!remote && cardHasData(merged))) {
+      merged.updated = localISO();
+      await graphPut(rel, new Blob([JSON.stringify(merged)], { type: "application/json" }), "application/json");
+      await cardSetDirty(key, false);
+    }
+    await cachePut("card:" + key, merged);
+    return merged;
+  } catch (e) { log("Kortelė: " + e.message); return null; }
+  finally { cardBusy.delete(key); }
+}
+async function calCardFlush() {
+  for (const key of await cardDirtyList()) await cardSync(key);
+}
+function calAttachFor(e) {
+  const att = (CAL.data && CAL.data.attach) || [];
+  if (!att.length) return [];
+  const a = calDay(calParse(e.start)).getTime();
+  let en = calParse(e.end).getTime(); const s = calParse(e.start).getTime(); if (en <= s) en = s + 1;
+  return att.filter((x) => {
+    const d = calParse(x.date).getTime();
+    return d >= a && d < Math.max(en, a + 86400000) && (!x.prj || !e.prj || x.prj === e.prj);
+  });
+}
+async function calOpenOneDrive(rel) {
+  const w = window.open("", "_blank");
+  try {
+    const r = await graphFetch(`${GRAPH}/me/drive/root:/${encPath(rel)}?select=webUrl`, { method: "GET" });
+    if (!r.ok) throw httpErr(r, await r.text());
+    const j = await r.json();
+    if (!j.webUrl) throw new Error("Nėra nuorodos");
+    if (w) w.location.href = j.webUrl; else window.location.href = j.webUrl;
+  } catch (e) { if (w) w.close(); toast(e.authRequired ? "Pirmiausia prisijunkite (Nustatymai)" : "Failo atidaryti nepavyko: " + e.message, true); }
+}
+async function calCardBadge(el, e) {
+  try {
+    const c = await cacheGet("card:" + calKey(e));
+    const open = c ? (c.tasks || []).filter((t) => !t.del && !t.done).length : 0;
+    const n = calAttachFor(e).length;
+    const bits = [];
+    if (open) bits.push("☐ " + open);
+    if (n) bits.push("📎 " + n);
+    if (c && (c.comments || []).length) bits.push("💬 " + c.comments.length);
+    const b = el.querySelector(".cc-badge"); if (b) b.textContent = bits.length ? "  " + bits.join(" · ") : "";
+  } catch (_) { /* */ }
+}
+async function calCardOpen(el, e) {
+  const key = calKey(e);
+  const local = (await cacheGet("card:" + key)) || cardBlank(e, key);
+  await calCardRender(el, e, local);
+  const merged = await cardSync(key);
+  if (merged && el.classList.contains("open") && !el.querySelector(".cal-card").contains(document.activeElement)) await calCardRender(el, e, merged);
+}
+async function calCardChange(el, e, fn) {
+  const key = calKey(e);
+  const c = (await cacheGet("card:" + key)) || cardBlank(e, key);
+  fn(c); c.updated = localISO();
+  await cachePut("card:" + key, c); await cardSetDirty(key, true);
+  await calCardRender(el, e, c);
+  cardSync(key).then((m) => { if (m && !el.querySelector(".cal-card").contains(document.activeElement)) calCardRender(el, e, m); });
+}
+async function calCardRender(el, e, c) {
+  const box = el.querySelector(".cal-card"); if (!box) return;
+  const dirty = (await cardDirtyList()).includes(calKey(e));
+  const tasks = (c.tasks || []).filter((t) => !t.del).sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || String(a.due || "9").localeCompare(String(b.due || "9")) || String(a.at || "").localeCompare(String(b.at || "")));
+  const done = tasks.filter((t) => t.done).length;
+  const files = calAttachFor(e);
+  const comments = [...(c.comments || [])].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const links = c.links || [];
+  box.innerHTML = `
+    <div class="cc-sec"><b>Darbai</b> <span class="muted">${tasks.length ? done + "/" + tasks.length : ""}</span></div>
+    ${tasks.map((t) => `<div class="cc-t${t.done ? " done" : ""}"><input type="checkbox" data-tg="${esc(t.id)}"${t.done ? " checked" : ""} aria-label="Atlikta"><span>${esc(t.t)}${t.due ? `<small>iki ${esc(t.due)}</small>` : ""}</span><button type="button" class="cc-x" data-td="${esc(t.id)}" aria-label="Pašalinti">×</button></div>`).join("") || `<div class="muted small">Darbų nėra.</div>`}
+    <div class="cc-add"><input type="text" class="cc-in" data-nt placeholder="Nauja užduotis" aria-label="Nauja užduotis"><input type="date" class="cc-date" data-ntd aria-label="Terminas"><button type="button" class="btn primary small" data-nta>+</button></div>
+    <div class="cc-sec"><b>Failai ir nuorodos</b></div>
+    ${files.map((f) => `<div class="cc-f"><span>📎 ${esc(f.title || f.name)}<small>${esc(f.date)}</small></span>${f.rel ? `<button type="button" class="btn ghost small" data-fo="${esc(f.rel)}">Atidaryti</button>` : `<small class="muted">ne OneDrive</small>`}</div>`).join("")}
+    ${links.map((l) => `<div class="cc-f"><span>🔗 <a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label || l.url)}</a></span></div>`).join("")}
+    ${!files.length && !links.length ? `<div class="muted small">Failų nėra. Kompiuteryje: dokumento meniu → „Priskirti kalendoriui“.</div>` : ""}
+    <div class="cc-add"><input type="text" class="cc-in" data-nlu placeholder="Nuoroda (https://…)" aria-label="Nuoroda"><button type="button" class="btn primary small" data-nla>+</button></div>
+    <div class="cc-sec"><b>Komentarai</b> <span class="muted">${comments.length || ""}</span></div>
+    ${comments.map((m) => `<div class="cc-c"><small>${esc(m.at)} · ${esc(m.by || "")}</small><div>${calLinkify(m.t)}</div></div>`).join("")}
+    <div class="cc-add"><input type="text" class="cc-in" data-nc placeholder="Parašykite komentarą…" aria-label="Komentaras"><button type="button" class="btn primary small" data-nca>Rašyti</button></div>
+    <div class="muted small cc-st">${dirty ? "Laukia ryšio…" : "Sinchronizuota"}</div>`;
+  const q = (s) => box.querySelector(s);
+  const addTask = () => { const v = q("[data-nt]").value.trim(); if (!v) return; const d = q("[data-ntd]").value; calCardChange(el, e, (cc) => { cc.tasks.push({ id: newId(), t: v, due: d, done: false, at: localISO(), upd: localISO(), by: cfg.device }); }); };
+  q("[data-nta]").onclick = addTask;
+  q("[data-nt]").onkeydown = (ev) => { if (ev.key === "Enter") addTask(); };
+  const addCom = () => { const v = q("[data-nc]").value.trim(); if (!v) return; calCardChange(el, e, (cc) => { cc.comments.push({ id: newId(), t: v, at: localISO().replace("T", " ").slice(0, 16), by: cfg.device }); }); };
+  q("[data-nca]").onclick = addCom;
+  q("[data-nc]").onkeydown = (ev) => { if (ev.key === "Enter") addCom(); };
+  const addLink = () => {
+    let v = q("[data-nlu]").value.trim(); if (!v) return;
+    if (!/^https?:\/\//i.test(v)) v = "https://" + v;
+    let label = v; try { label = new URL(v).host; } catch (_) { toast("Netinkama nuoroda", true); return; }
+    calCardChange(el, e, (cc) => { cc.links.push({ id: newId(), url: v, label, at: localISO(), upd: localISO() }); });
+  };
+  q("[data-nla]").onclick = addLink;
+  q("[data-nlu]").onkeydown = (ev) => { if (ev.key === "Enter") addLink(); };
+  box.querySelectorAll("[data-tg]").forEach((b) => { b.onchange = () => calCardChange(el, e, (cc) => { const t = cc.tasks.find((x) => x.id === b.dataset.tg); if (t) { t.done = b.checked; t.doneAt = b.checked ? localISO() : ""; t.upd = localISO(); } }); });
+  box.querySelectorAll("[data-td]").forEach((b) => { b.onclick = () => calCardChange(el, e, (cc) => { const t = cc.tasks.find((x) => x.id === b.dataset.td); if (t) { t.del = true; t.upd = localISO(); } }); });
+  box.querySelectorAll("[data-fo]").forEach((b) => { b.onclick = () => calOpenOneDrive(b.dataset.fo); });
+  calCardBadge(el, e);
+}
+
+function bindCal() {
+  $("cal-prev").onclick = () => { CAL.cur.setDate(CAL.cur.getDate() - (CAL.mode === "week" ? 7 : 0)); renderCal(); };
+  $("cal-next").onclick = () => { CAL.cur.setDate(CAL.cur.getDate() + (CAL.mode === "week" ? 7 : 0)); renderCal(); };
+  $("cal-today").onclick = () => { CAL.cur = new Date(); renderCal(); };
+  $("cal-mode").onclick = () => { CAL.mode = CAL.mode === "week" ? "list" : "week"; renderCal(); };
+  $("cal-prj").onchange = () => { CAL.prj = $("cal-prj").value; renderCal(); };
+  $("cal-refresh").onclick = async () => { await calRefresh(false); renderCal(); };
+  $("cal-new").onclick = () => { window.open("https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent((CAL.prj ? CAL.prj + " · " : "PRJ") + ""), "_blank"); };
+}
+
 async function boot() {
   $("btn-back").onclick = back;
   $("home-nav").onclick = () => openPicker((prj) => { if (prj) navigateToProject(prj); }, { title: "Naviguoti į projektą", nav: true });
   document.querySelectorAll("[data-go]").forEach((b) => {
     b.onclick = () => {
       const g = b.dataset.go;
-      if (g === "note") initNote(); if (g === "marker") initMarker(); if (g === "expense") initExpense(); if (g === "files") initFiles(); if (g === "sync") initSync(); if (g === "contact") initContact(); if (g === "sms") initSms(); if (g === "invoice") initInvoice(); if (g === "field") initField(); if (g === "fm") initFm();
+      if (g === "note") initNote(); if (g === "marker") initMarker(); if (g === "expense") initExpense(); if (g === "files") initFiles(); if (g === "sync") initSync(); if (g === "contact") initContact(); if (g === "sms") initSms(); if (g === "invoice") initInvoice(); if (g === "field") initField(); if (g === "fm") initFm(); if (g === "cal") initCal();
       show(g);
     };
   });
@@ -3877,8 +4199,8 @@ async function boot() {
   $("in-cam").onchange = onPhotoInput; $("in-gal").onchange = onPhotoInput;
   $("queue-send").onclick = async () => { await flush(); renderQueue(); };
   $("queue-clean").onclick = async () => { for (const it of await DB.all("queue")) if (it.state === "sent") await DB.del("queue", it.id); renderQueue(); updateBadge(); };
-  bindNote(); bindMarker(); bindExpense(); bindFiles(); bindSync(); bindContact(); bindSms(); bindInvoice(); bindField(); bindFm(); bindAR(); bindSettings();
-  window.addEventListener("online", () => { updateBadge(); flush(); });
+  bindNote(); bindMarker(); bindExpense(); bindFiles(); bindSync(); bindContact(); bindSms(); bindInvoice(); bindField(); bindFm(); bindCal(); bindAR(); bindSettings();
+  window.addEventListener("online", () => { updateBadge(); flush(); calCardFlush(); });
   window.addEventListener("offline", updateBadge);
   window.addEventListener("popstate", () => {});
   applyCfgFragment();

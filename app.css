@@ -209,3 +209,34 @@ input:focus,select:focus,textarea:focus,.pick:focus{outline:2px solid var(--prim
 #sp-msg.bad-txt{color:var(--bad)}
 
 #field-forest.on{outline:3px solid #2e8b3c;outline-offset:-3px}
+
+/* kalendorius */
+.cal-day{margin:14px 0 5px;font-weight:700;display:flex;gap:8px;align-items:baseline}
+.cal-day.today{color:var(--accent)}
+.cal-day small{color:var(--muted);font-weight:500}
+.cal-empty{color:var(--muted);font-size:13px;margin:0 0 4px 2px}
+.cal-ev{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--c,#6b7a74);border-radius:12px;padding:9px 11px;margin-bottom:7px}
+.cal-ev .t{font-weight:650;word-break:break-word}
+.cal-ev .s{color:var(--muted);font-size:13px;margin-top:2px}
+.cal-ev .d{display:none;margin-top:8px;white-space:pre-wrap;word-break:break-word;font-size:13.5px;line-height:1.45}
+.cal-ev.open .d{display:block}
+.cal-ev a{color:var(--primary);text-decoration:underline}
+.cal-ev .acts{display:none;gap:8px;margin-top:8px}
+.cal-ev.open .acts{display:flex}
+
+/* kalendoriaus kortelė */
+.cal-ev .cc-badge{font-weight:500;font-size:12px;color:var(--muted)}
+.cal-card{display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
+.cal-ev.open .cal-card{display:block}
+.cc-sec{margin:12px 0 4px;font-size:13px;display:flex;gap:8px;align-items:baseline}
+.cc-t,.cc-f{display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+.cc-t input[type=checkbox]{width:22px;height:22px;margin:1px 0 0;flex:none}
+.cc-t span,.cc-f span{flex:1;min-width:0;word-break:break-word}
+.cc-t small,.cc-f small,.cc-c small{display:block;color:var(--muted);font-size:12px}
+.cc-t.done span{text-decoration:line-through;color:var(--muted)}
+.cc-x{background:transparent;border:0;color:var(--muted);font-size:20px;line-height:1;padding:2px 8px;min-width:36px;min-height:36px}
+.cc-add{display:flex;gap:6px;margin-top:8px;align-items:center}
+.cc-in{flex:1;min-width:0;min-height:42px;padding:8px 10px}
+.cc-date{width:132px;min-height:42px;padding:8px}
+.cc-c{padding:6px 0;border-bottom:1px solid var(--line);word-break:break-word}
+.cc-st{margin-top:10px}
