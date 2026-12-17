@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.23.0";
+const VERSION = "1.23.1";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -3971,7 +3971,7 @@ async function initCal() {
   if (!CAL.data) CAL.data = await cacheGet("calendar");
   try { const lim = calISO(new Date(Date.now() - 7 * 86400000)); CAL.pend = ((await cacheGet("calendar_pend")) || []).filter((p) => String(p.start).slice(0, 10) >= lim); } catch (_) { CAL.pend = []; }
   renderCal();
-  if (cfgReady() && Auth.signedIn()) { await calRefresh(true); renderCal(); }
+  if (cfgReady() && Auth.signedIn()) { await calRefresh(true); renderCal(); calPendFlush(); }
 }
 function calAllEvents() {
   const ev = (CAL.data && CAL.data.events) || [];
@@ -4085,8 +4085,22 @@ async function cardSync(key) {
   } catch (e) { log("Kortelė: " + e.message); return null; }
   finally { cardBusy.delete(key); }
 }
+async function calPendFlush() {
+  if (!navigator.onLine || !cfgReady() || !Auth.signedIn()) return;
+  let ch = false;
+  for (const p of CAL.pend || []) {
+    if (p.sent) continue;
+    try {
+      const body = { title: p.title, prj: p.prj, kind: p.kind, start: p.start, end: p.end, allday: !!p.allday, loc: p.loc || "", desc: p.desc || "", created: localISO() };
+      await graphPut(`${inboxPath()}/_naujas/${calKey(p)}.json`, new Blob([JSON.stringify(body)], { type: "application/json" }), "application/json");
+      p.sent = true; ch = true;
+    } catch (e) { log("Naujas įvykis: " + e.message); }
+  }
+  if (ch) await cachePut("calendar_pend", CAL.pend);
+}
 async function calCardFlush() {
   for (const key of await cardDirtyList()) await cardSync(key);
+  try { await calPendFlush(); } catch (_) { /* */ }
 }
 function calAttachFor(e) {
   const att = (CAL.data && CAL.data.attach) || [];
@@ -4239,6 +4253,7 @@ function calNewDialog() {
       await cachePut("card:" + key, c); await cardSetDirty(key, true); cardSync(key);
     }
     CAL.cur = calParse(st); renderCal();
+    calPendFlush();
     toast("Įvykis paruoštas – išsaugokite Google kalendoriuje");
   };
 }
