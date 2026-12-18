@@ -10,7 +10,7 @@
  */
 "use strict";
 (() => {
-const VERSION = "1.23.1";
+const VERSION = "1.23.2";
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const SCOPES = "openid profile offline_access User.Read Files.ReadWrite";
 const DEFAULT_NOTE_CATS = ["Problema", "Pastaba", "Užduotis", "Į ką atkreipti dėmesį", "Kita"];
@@ -3990,7 +3990,9 @@ function calEvHtml(e, i) {
   const s = calParse(e.start), en = calParse(e.end);
   const when = e.allday ? "visą dieną" : `${calHM(s)}–${calHM(en)}`;
   const nav = e.loc ? `<button type="button" class="btn ghost small" data-calnav="${i}">🚗 Naviguoti</button>` : "";
-  return `<div class="cal-ev" data-cal="${i}" style="--c:${CAL_COL[e.kind] || CAL_COL.other}">
+  let endT = en.getTime(); if (endT <= s.getTime()) endT = s.getTime() + (e.allday ? 86400000 : 0);
+  const past = endT <= Date.now();
+  return `<div class="cal-ev${past ? " past" : ""}" data-cal="${i}" style="--c:${CAL_COL[e.kind] || CAL_COL.other}">
     <div class="t">${esc(e.title)}<span class="cc-badge"></span></div>
     <div class="s">${when}${e.loc ? " · " + esc(e.loc) : ""}</div>
     <div class="d">${e.desc ? calLinkify(e.desc) : "<span class=muted>Aprašymo nėra.</span>"}</div>

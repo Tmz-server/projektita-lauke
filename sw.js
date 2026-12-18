@@ -1,5 +1,5 @@
 /* PROJEKTITA lauke – service worker: programėlė veikia ir be ryšio (tinklas pirmiau, kitaip – talpykla). */
-const CACHE = "projektita-lauke-v45";
+const CACHE = "projektita-lauke-v46";
 const SHELL = ["./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", (e) => {
